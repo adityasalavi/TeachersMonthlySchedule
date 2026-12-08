@@ -1,23 +1,18 @@
 # मासिक नियोजन पत्रक (Mashik Niyojan Patrak)
 
-महाराष्ट्रातील शिक्षकांसाठी संपूर्ण मराठी **मासिक नियोजन पत्रक** अँड्रॉइड अ‍ॅप — रिअल-टाइम Firebase Firestore क्लाउड सिंक, Google Sign-In प्रोफाइल व्यवस्थापन आणि PDF / CSV पत्रक निर्मितीसह.
+Marathi monthly teaching planner Android app (**मासिक नियोजन पत्रक**) with real-time Firebase Firestore cloud sync, Google Sign-In profile management, and A4 Marathi PDF / CSV generation.
 
-## मुख्य वैशिष्ट्ये
-- **संपूर्ण मराठी इंटरफेस**: देवनागरी फॉन्ट (`Tiro Devanagari Marathi` व `Noto Sans Devanagari`) सह सुटसुटीत मांडणी.
-- **रिअल-टाइम क्लाउड सिंक**: सर्व मासिक पत्रके, आठवडावार पाठ/घटक, शिक्षक प्रोफाइल आणि तयार केलेली पत्रके Firebase Firestore (`users/{uid}`) मध्ये जतन होतात.
-- **प्रिंट-रेडी PDF व CSV निर्यात**: आठवडा, घटक, उपघटक, अध्ययन निष्पत्ती, अध्यापन पद्धती, साहित्य, मूल्यमापन व स्वाध्यायासह A4 लँडस्केप PDF आणि Excel-सुसंगत CSV फाइल तयार होते.
-- **मोबाईल व वेब प्रवेश**: तयार केलेल्या फाइल्सचा मजकूर क्लाउडवर जतन असल्याने मोबाईल अ‍ॅप व वेब पोर्टल दोन्हीवरून प्रवेश शक्य.
+## Building an Installable APK via GitHub Actions
 
-## कोणत्याही अँड्रॉइड मोबाईलवर APK कसे तयार व इन्स्टॉल करावे?
+1. **Ensure `app/google-services.json` is available in GitHub:**
+   - Download `app/google-services.json` from the AI Studio file explorer (or from Firebase Console project `gen-lang-client-0922199283` for package `com.aistudio.mashikniyojan.kmpqrz`).
+   - Either add it to your repository at `app/google-services.json`, **or** base64-encode it and save it as a GitHub Repository Secret named `GOOGLE_SERVICES_JSON_BASE64`.
+2. **Run the GitHub Actions Workflow:**
+   - Open the **Actions** tab in your GitHub repository (`Build Android APK`).
+   - Wait for the workflow to complete and download `Mashik-Niyojan-Patrak-APK` from **Artifacts**.
+3. **Install on Any Android Mobile:**
+   - Unzip the downloaded artifact, open the `.apk` file on your Android phone, and allow **Install unknown apps** if prompted.
 
-### मार्ग १: GitHub Actions मधून थेट APK डाउनलोड करा
-1. हा प्रकल्प तुमच्या GitHub रेपॉझिटरीवर Push करा.
-2. GitHub वरील **Actions** टॅब उघडून **Build Android APK** वर्कफ्लो चालवा (किंवा प्रत्येक `push` वर तो आपोआप चालेल).
-3. पूर्ण झाल्यावर **Artifacts** विभागातून `Mashik-Niyojan-Patrak-APK` डाउनलोड करून अनझिप करा.
-4. मिळालेली `.apk` फाइल Android मोबाईलमध्ये उघडून इन्स्टॉल करा (आवश्यक असल्यास *Install unknown apps* परवानगी द्या).
-
-### मार्ग २: AI Studio मधून थेट APK तयार करा
-- AI Studio च्या Settings मेन्यूमधून **Generate APK / AAB** पर्याय वापरून थेट इन्स्टॉल करण्यायोग्य APK डाउनलोड करता येते.
-
-## Firebase Google Sign-In नोंद (महत्त्वाचे)
-- जर तुम्ही GitHub Actions मध्ये स्वतःचा नवीन Release Keystore (`RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`) वापरत असाल, तर त्या कीस्टोअरचा **SHA-1** आणि **SHA-256** फिंगरप्रिंट Firebase Console (`gen-lang-client-0922199283`) मधील Android App सेटिंगमध्ये जोडणे आवश्यक आहे, जेणेकरून Google Sign-In सर्व डिव्हाइसवर अखंड चालेल.
+## Firebase Sign-In Fingerprint Note
+- If you build on GitHub without providing `DEBUG_KEYSTORE_BASE64` (from `debug.keystore.base64` in AI Studio), GitHub generates a fresh debug keystore. Copy the `SHA1` printed in the **Prepare Debug Keystore** workflow log and add it in **Firebase Console > Project Settings > Your Android App** (`com.aistudio.mashikniyojan.kmpqrz`) so Google Sign-In works on installed APKs.
+- Alternatively, export an installable APK directly from the **AI Studio Settings** menu, which is already signed with the registered keystore.

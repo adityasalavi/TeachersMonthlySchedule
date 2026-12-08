@@ -4,15 +4,15 @@ Marathi monthly teaching planner Android app (**मासिक नियोज�
 
 ## Building an Installable APK via GitHub Actions
 
-1. **Ensure `app/google-services.json` is available in GitHub:**
-   - Download `app/google-services.json` from the AI Studio file explorer (or from Firebase Console project `gen-lang-client-0922199283` for package `com.aistudio.mashikniyojan.kmpqrz`).
-   - Either add it to your repository at `app/google-services.json`, **or** base64-encode it and save it as a GitHub Repository Secret named `GOOGLE_SERVICES_JSON_BASE64`.
+1. **Add `GOOGLE_SERVICES_JSON` to GitHub Secrets (recommended):**
+   - Open `app/google-services.json` in AI Studio and copy its JSON contents.
+   - In your GitHub repository, go to **Settings > Secrets and variables > Actions > New repository secret**, name it `GOOGLE_SERVICES_JSON`, and paste the JSON (alternatively, commit `app/google-services.json` or use `GOOGLE_SERVICES_JSON_BASE64`).
 2. **Run the GitHub Actions Workflow:**
    - Open the **Actions** tab in your GitHub repository (`Build Android APK`).
-   - Wait for the workflow to complete and download `Mashik-Niyojan-Patrak-APK` from **Artifacts**.
+   - Once complete, download `Mashik-Niyojan-Patrak-APK` from **Artifacts**.
 3. **Install on Any Android Mobile:**
    - Unzip the downloaded artifact, open the `.apk` file on your Android phone, and allow **Install unknown apps** if prompted.
 
 ## Firebase Sign-In Fingerprint Note
-- If you build on GitHub without providing `DEBUG_KEYSTORE_BASE64` (from `debug.keystore.base64` in AI Studio), GitHub generates a fresh debug keystore. Copy the `SHA1` printed in the **Prepare Debug Keystore** workflow log and add it in **Firebase Console > Project Settings > Your Android App** (`com.aistudio.mashikniyojan.kmpqrz`) so Google Sign-In works on installed APKs.
-- Alternatively, export an installable APK directly from the **AI Studio Settings** menu, which is already signed with the registered keystore.
+- If you build on GitHub without `DEBUG_KEYSTORE_BASE64` (from `debug.keystore.base64` in AI Studio), copy the `SHA1` printed in the **Prepare Debug Keystore** step log and add it in **Firebase Console > Project Settings > Your Android App** (`com.aistudio.mashikniyojan.kmpqrz`) so Google Sign-In works on installed APKs.
+- Alternatively, export an APK directly from the **AI Studio Settings** menu, which is already signed with the registered keystore.

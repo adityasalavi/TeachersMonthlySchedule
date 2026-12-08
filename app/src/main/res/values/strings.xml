@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">मासिक नियोजन</string>
+    <string name="app_subtitle">मासिक नियोजन पत्रक • क्लाउड सिंक</string>
+    <string name="sign_in_google">Google खात्याने लॉगिन करा</string>
+    <string name="sign_out">लॉगआउट करा</string>
+    <string name="tab_plans">नियोजन</string>
+    <string name="tab_files">फाइल्स</string>
+    <string name="tab_profile">प्रोफाइल</string>
+</resources>

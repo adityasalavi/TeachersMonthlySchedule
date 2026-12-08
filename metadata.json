@@ -1,0 +1,6 @@
+{
+  "name": "मासिक नियोजन",
+  "description": "शिक्षकांसाठी मराठी मासिक नियोजन पत्रक तयार, संपादित व क्लाउड सिंक करणारे अ‍ॅप.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

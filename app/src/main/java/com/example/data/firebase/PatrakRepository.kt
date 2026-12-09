@@ -8,6 +8,7 @@ import com.example.data.model.MonthlyPlan
 import com.example.data.model.PlanEntry
 import com.example.data.model.PlanStatus
 import com.example.data.model.UserProfile
+import com.example.data.model.VerificationCheckItem
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -50,6 +51,7 @@ data class QualityReportInput(
   val discrepancies: List<String> = emptyList(),
   val missingInfoNotices: List<String> = emptyList(),
   val verificationChecklist: List<String> = emptyList(),
+  val verificationChecklistItems: List<VerificationCheckItem> = emptyList(),
 )
 
 class PatrakRepository(
@@ -256,6 +258,13 @@ class PatrakRepository(
         "discrepancies" to qualityReport.discrepancies.take(30).map { it.take(250) },
         "missingInfoNotices" to qualityReport.missingInfoNotices.take(30).map { it.take(250) },
         "verificationChecklist" to qualityReport.verificationChecklist.take(30).map { it.take(250) },
+        "verificationChecklistItems" to qualityReport.verificationChecklistItems.take(30).map { item ->
+          mapOf(
+            "criterion" to item.criterion.trim().take(250),
+            "passed" to item.passed,
+            "note" to item.note.trim().take(500),
+          )
+        },
         "createdAt" to FieldValue.serverTimestamp(),
         "updatedAt" to FieldValue.serverTimestamp(),
       )
@@ -440,6 +449,36 @@ class PatrakRepository(
         updates["lessonUnit"] = clean.ifBlank { "घटक" }
       }
       entriesCollection(uid, planId).document(entryId).update(updates).await()
+      Result.success(Unit)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.UPDATE, path)
+      Result.failure(e)
+    }
+  }
+
+  suspend fun toggleEntryCompleted(
+    userId: String,
+    planId: String,
+    entryId: String,
+    completed: Boolean,
+    existingEntries: List<PlanEntry>,
+  ): Result<Unit> {
+    val path = "users/$userId/monthly_plans/$planId/entries/$entryId"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "लॉगिन खाते बदलले आहे." }
+      entriesCollection(uid, planId).document(entryId).update(
+        mapOf(
+          "completed" to completed,
+          "updatedAt" to FieldValue.serverTimestamp(),
+        )
+      ).await()
+      val updatedList = existingEntries.map {
+        if (it.id == entryId) it.copy(completed = completed) else it
+      }
+      syncPlanCounters(uid, planId, updatedList)
       Result.success(Unit)
     } catch (e: CancellationException) {
       throw e

@@ -74,6 +74,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.firebase.PatrakRepository
+import com.example.data.firebase.ReferenceStorageRepository
 import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.authStateFlow
 import com.example.data.firebase.configureAppCheck
@@ -169,7 +170,11 @@ private fun AuthenticatedPatrakApp(
         }
         val databaseId = app.getString(R.string.firestore_database_id)
         val db = FirebaseFirestore.getInstance(databaseId)
-        PatrakViewModel(PatrakRepository(db), user.uid)
+        PatrakViewModel(
+          repository = PatrakRepository(db),
+          storageRepository = ReferenceStorageRepository(db),
+          currentUserId = user.uid,
+        )
       }
     },
   )
@@ -183,11 +188,14 @@ private fun AuthenticatedPatrakApp(
   val plansState by viewModel.plansState.collectAsStateWithLifecycle()
   val annualRefsState by viewModel.annualRefsState.collectAsStateWithLifecycle()
   val filesState by viewModel.filesState.collectAsStateWithLifecycle()
+  val referenceFilesState by viewModel.referenceFilesState.collectAsStateWithLifecycle()
   val activePlanId by viewModel.selectedPlanId.collectAsStateWithLifecycle()
   val activeEntriesState by viewModel.activeEntriesState.collectAsStateWithLifecycle()
   val pendingLoadedRef by viewModel.pendingLoadedReference.collectAsStateWithLifecycle()
   val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
   val aiGenerationError by viewModel.aiGenerationError.collectAsStateWithLifecycle()
+  val refiningEntryId by viewModel.refiningEntryId.collectAsStateWithLifecycle()
+  val unitRefineError by viewModel.unitRefineError.collectAsStateWithLifecycle()
   val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
   val snackbarHostState = remember { SnackbarHostState() }
@@ -407,6 +415,7 @@ private fun AuthenticatedPatrakApp(
               AppTab.CREATE -> PlannerFormScreen(
                 profileState = profileState,
                 annualRefsState = annualRefsState,
+                referenceFilesState = referenceFilesState,
                 pendingLoadedRef = pendingLoadedRef,
                 isBusy = isBusy,
                 isOnline = isOnline,
@@ -414,10 +423,17 @@ private fun AuthenticatedPatrakApp(
                 onConsumeLoadedRef = { viewModel.consumeLoadedAnnualReference() },
                 onClearAiError = { viewModel.clearAiError() },
                 onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-                onGenerateWithAi = { monthIdx, request ->
+                onUploadRefFileToCloud = { refFile, onUpdatedPath ->
+                  viewModel.uploadLocalRefFileToCloud(context, refFile, onUpdatedPath)
+                },
+                onAttachCloudRefFile = { meta, onReady ->
+                  viewModel.attachCloudRefToPlanner(context, meta, onReady)
+                },
+                onGenerateWithAi = { monthIdx, workingDaysRaw, request ->
                   viewModel.generatePlanWithAi(
                     context = context,
                     monthIndex = monthIdx,
+                    workingDaysRaw = workingDaysRaw,
                     request = request,
                     isOnline = isOnline,
                     onPlanReady = { selectedTab = AppTab.WORKSPACE },
@@ -448,8 +464,12 @@ private fun AuthenticatedPatrakApp(
                 profile = loadedProfile,
                 entriesState = activeEntriesState,
                 isBusy = isBusy,
+                isOnline = isOnline,
+                refiningEntryId = refiningEntryId,
+                unitRefineError = unitRefineError,
                 onGoToCreate = { selectedTab = AppTab.CREATE },
                 onGoToSaved = { selectedTab = AppTab.SAVED },
+                onClearUnitRefineError = { viewModel.clearUnitRefineError() },
                 onUpdatePlanHeader = { title, mIdx, mName, year, std, subjects, combined, school, kendra, taluka, dist, days, notes, onDone ->
                   val planId = activePlan?.id ?: return@PlanWorkspaceScreen
                   viewModel.updatePlanHeader(
@@ -478,6 +498,21 @@ private fun AuthenticatedPatrakApp(
                   val planId = activePlan?.id ?: return@PlanWorkspaceScreen
                   viewModel.saveEntry(planId, entryId, input, existing, onDone)
                 },
+                onToggleEntryCompleted = { entryId, completed, existing ->
+                  val planId = activePlan?.id ?: return@PlanWorkspaceScreen
+                  viewModel.toggleEntryCompleted(planId, entryId, completed, existing)
+                },
+                onRefineUnitWithAi = { entry, existing, instruction, onSuccess ->
+                  val currentPlan = activePlan ?: return@PlanWorkspaceScreen
+                  viewModel.refineUnitWithAi(
+                    plan = currentPlan,
+                    entry = entry,
+                    existingEntries = existing,
+                    instruction = instruction,
+                    isOnline = isOnline,
+                    onSuccess = onSuccess,
+                  )
+                },
                 onDeleteEntry = { entryId, existing ->
                   val planId = activePlan?.id ?: return@PlanWorkspaceScreen
                   viewModel.deleteEntry(planId, entryId, existing)
@@ -486,13 +521,13 @@ private fun AuthenticatedPatrakApp(
                   val planId = activePlan?.id ?: return@PlanWorkspaceScreen
                   viewModel.importCsvIntoExistingPlan(context, uri, planId, existing)
                 },
-                onExportFormat = { entries, format ->
+                onExportFormat = { entries, format, subjectFilter ->
                   val currentPlan = activePlan ?: return@PlanWorkspaceScreen
-                  viewModel.exportAndSyncPatrak(context, currentPlan, entries, loadedProfile, format)
+                  viewModel.exportAndSyncPatrak(context, currentPlan, entries, loadedProfile, format, subjectFilter)
                 },
-                onCopyToClipboard = { entries ->
+                onCopyToClipboard = { entries, subjectFilter ->
                   val currentPlan = activePlan ?: return@PlanWorkspaceScreen
-                  viewModel.copyPlanToClipboard(context, currentPlan, entries, loadedProfile)
+                  viewModel.copyPlanToClipboard(context, currentPlan, entries, loadedProfile, subjectFilter)
                 },
                 modifier = Modifier.weight(1f),
               )
@@ -514,6 +549,7 @@ private fun AuthenticatedPatrakApp(
 
               AppTab.REFERENCES -> AnnualReferencesScreen(
                 refsState = annualRefsState,
+                referenceFilesState = referenceFilesState,
                 defaultAcademicYear = loadedProfile?.academicYear ?: "२०२६-२७",
                 isBusy = isBusy,
                 onSaveRef = { refId, title, std, subj, year, text, fileName, onDone ->
@@ -523,6 +559,12 @@ private fun AuthenticatedPatrakApp(
                 onLoadIntoPlanner = { ref ->
                   viewModel.loadAnnualReferenceIntoPlanner(ref)
                   selectedTab = AppTab.CREATE
+                },
+                onUploadCloudRefUri = { uri, role ->
+                  viewModel.uploadUriToReferenceStorage(context, uri, role)
+                },
+                onDeleteCloudRefFile = { meta ->
+                  viewModel.deleteCloudReferenceFile(meta)
                 },
                 modifier = Modifier.weight(1f),
               )

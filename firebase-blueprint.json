@@ -22,7 +22,7 @@
     },
     "MonthlyPlan": {
       "title": "MonthlyPlan",
-      "description": "Monthly teaching plan (मासिक नियोजन पत्रक) supporting single/combined subjects and Quality Report.",
+      "description": "Monthly teaching plan (मासिक नियोजन पत्रक) supporting single/combined subjects and structured Quality Report.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -51,6 +51,17 @@
         "discrepancies": { "type": "array", "items": { "type": "string" } },
         "missingInfoNotices": { "type": "array", "items": { "type": "string" } },
         "verificationChecklist": { "type": "array", "items": { "type": "string" } },
+        "verificationChecklistItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "criterion": { "type": "string" },
+              "passed": { "type": "boolean" },
+              "note": { "type": "string" }
+            }
+          }
+        },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -106,6 +117,22 @@
       },
       "required": ["userId", "title", "standard", "subject", "academicYear", "referenceText", "createdAt", "updatedAt"]
     },
+    "ReferenceFileMetadata": {
+      "title": "ReferenceFileMetadata",
+      "description": "Metadata and Storage path for binary reference files stored in Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "role": { "type": "string", "enum": ["ANNUAL_PLAN", "TEXTBOOK_INDEX", "LEARNING_OUTCOMES", "TEACHER_GUIDE"] },
+        "storagePath": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fileName", "mimeType", "sizeBytes", "role", "storagePath", "createdAt", "updatedAt"]
+    },
     "GeneratedFileRecord": {
       "title": "GeneratedFileRecord",
       "description": "Cloud-synced record of exported PDF, CSV, or DOC Mashik Niyojan Patrak files.",
@@ -145,6 +172,10 @@
     "/users/{userId}/annual_references/{refId}": {
       "schema": { "$ref": "#/entities/AnnualReference" },
       "description": "Reusable annual references saved by grade and subject."
+    },
+    "/users/{userId}/reference_files/{fileId}": {
+      "schema": { "$ref": "#/entities/ReferenceFileMetadata" },
+      "description": "Metadata and Firebase Storage paths for uploaded reference documents."
     },
     "/users/{userId}/generated_files/{fileId}": {
       "schema": { "$ref": "#/entities/GeneratedFileRecord" },

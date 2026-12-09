@@ -20,13 +20,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Info
@@ -70,6 +73,8 @@ import com.example.ai.MonthlyPlannerAiService
 import com.example.ai.PlannerGenerationRequest
 import com.example.data.model.AnnualReference
 import com.example.data.model.MarathiCurriculumDefaults
+import com.example.data.model.PlannerValidator
+import com.example.data.model.ReferenceFileMetadata
 import com.example.data.model.ReferenceFileRole
 import com.example.data.model.UploadedRefFile
 import com.example.data.model.UserProfile
@@ -80,6 +85,7 @@ import com.example.ui.viewmodel.UiState
 fun PlannerFormScreen(
   profileState: UiState<UserProfile?>,
   annualRefsState: UiState<List<AnnualReference>>,
+  referenceFilesState: UiState<List<ReferenceFileMetadata>>,
   pendingLoadedRef: AnnualReference?,
   isBusy: Boolean,
   isOnline: Boolean,
@@ -87,7 +93,9 @@ fun PlannerFormScreen(
   onConsumeLoadedRef: () -> Unit,
   onClearAiError: () -> Unit,
   onShowMessage: (String) -> Unit,
-  onGenerateWithAi: (monthIndex: Int, request: PlannerGenerationRequest) -> Unit,
+  onUploadRefFileToCloud: (UploadedRefFile, onUpdatedPath: (String) -> Unit) -> Unit,
+  onAttachCloudRefFile: (ReferenceFileMetadata, onReady: (UploadedRefFile) -> Unit) -> Unit,
+  onGenerateWithAi: (monthIndex: Int, workingDaysRaw: String, request: PlannerGenerationRequest) -> Unit,
   onCreateManualPlan: (
     monthIndex: Int,
     monthName: String,
@@ -107,6 +115,7 @@ fun PlannerFormScreen(
   val context = LocalContext.current
   val profile = (profileState as? UiState.Success)?.data
   val annualRefs = (annualRefsState as? UiState.Success)?.data.orEmpty()
+  val cloudRefFiles = (referenceFilesState as? UiState.Success)?.data.orEmpty()
 
   var academicYear by rememberSaveable { mutableStateOf("२०२६-२७") }
   var selectedGrade by rememberSaveable { mutableStateOf(MarathiCurriculumDefaults.standards[4]) }
@@ -127,7 +136,10 @@ fun PlannerFormScreen(
   var textbookText by rememberSaveable { mutableStateOf("") }
   var teacherInstructions by rememberSaveable { mutableStateOf("") }
   val uploadedFiles = remember { mutableStateListOf<UploadedRefFile>() }
+  var loadedRefNotice by rememberSaveable { mutableStateOf<String?>(null) }
+  var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
   var showPickAnnualRefDialog by remember { mutableStateOf(false) }
+  var showPickCloudFileDialog by remember { mutableStateOf(false) }
   var profileHydrated by rememberSaveable { mutableStateOf(false) }
 
   LaunchedEffect(profile) {
@@ -147,12 +159,14 @@ fun PlannerFormScreen(
   LaunchedEffect(pendingLoadedRef) {
     if (pendingLoadedRef != null) {
       selectedGrade = pendingLoadedRef.standard.ifBlank { selectedGrade }
-      if (!combinedMode) singleSubject = pendingLoadedRef.subject.ifBlank { singleSubject }
-      else if (!combinedSubjects.contains(pendingLoadedRef.subject)) {
-        combinedSubjects.add(pendingLoadedRef.subject)
+      val subj = pendingLoadedRef.subject.trim()
+      if (subj.isNotBlank()) {
+        if (!combinedMode) singleSubject = subj
+        else if (!combinedSubjects.contains(subj)) combinedSubjects.add(subj)
       }
       annualPlanText = pendingLoadedRef.referenceText
       academicYear = pendingLoadedRef.academicYear.ifBlank { academicYear }
+      loadedRefNotice = "'${pendingLoadedRef.title}' (${pendingLoadedRef.standard} • ${pendingLoadedRef.subject} • ${pendingLoadedRef.academicYear}) संदर्भ लोड झाला."
       onConsumeLoadedRef()
     }
   }
@@ -182,24 +196,61 @@ fun PlannerFormScreen(
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+      if (!loadedRefNotice.isNullOrBlank()) {
+        item {
+          Surface(
+            color = MaterialTheme.colorScheme.tertiaryContainer,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth().testTag("loaded_ref_banner"),
+          ) {
+            Row(
+              modifier = Modifier.padding(12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+              Text(
+                text = loadedRefNotice.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(onClick = { loadedRefNotice = null }) {
+                Icon(Icons.Rounded.Close, contentDescription = "बंद करा", modifier = Modifier.size(16.dp))
+              }
+            }
+          }
+        }
+      }
+
       // Section 1: Basic Academic Metadata
       item {
-        AcademicCard(title = "१. शैक्षणिक व शाळा तपशील") {
+        AcademicCard(title = "१. शैक्षणिक व शाळा तपशील (* आवश्यक)") {
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(
               value = academicYear,
-              onValueChange = { if (it.length <= 30) academicYear = it },
-              label = { Text("शैक्षणिक वर्ष") },
+              onValueChange = {
+                if (it.length <= 30) academicYear = it
+                if (it.isNotBlank()) fieldErrors = fieldErrors - "academicYear"
+              },
+              label = { Text("शैक्षणिक वर्ष *") },
+              isError = fieldErrors.containsKey("academicYear"),
+              supportingText = fieldErrors["academicYear"]?.let { err -> { Text(err) } },
               singleLine = true,
               modifier = Modifier.weight(1f),
             )
             OutlinedTextField(
               value = workingDaysText,
-              onValueChange = { s -> if (s.all { it.isDigit() } && s.length <= 2) workingDaysText = s },
-              label = { Text("कामाचे दिवस") },
+              onValueChange = { s ->
+                if (s.all { it.isDigit() } && s.length <= 2) workingDaysText = s
+                if (PlannerValidator.validateWorkingDays(s) != null) fieldErrors = fieldErrors - "workingDays"
+              },
+              label = { Text("कामाचे दिवस (०–३१) *") },
+              isError = fieldErrors.containsKey("workingDays"),
+              supportingText = fieldErrors["workingDays"]?.let { err -> { Text(err) } },
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
               singleLine = true,
-              modifier = Modifier.weight(0.8f),
+              modifier = Modifier.weight(0.9f),
             )
           }
 
@@ -250,32 +301,52 @@ fun PlannerFormScreen(
 
           OutlinedTextField(
             value = schoolName,
-            onValueChange = { if (it.length <= 150) schoolName = it },
-            label = { Text("शाळेचे नाव") },
+            onValueChange = {
+              if (it.length <= 150) schoolName = it
+              if (it.isNotBlank()) fieldErrors = fieldErrors - "schoolName"
+            },
+            label = { Text("शाळेचे नाव *") },
+            isError = fieldErrors.containsKey("schoolName"),
+            supportingText = fieldErrors["schoolName"]?.let { err -> { Text(err) } },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("planner_school_input"),
           )
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(
               value = kendra,
-              onValueChange = { if (it.length <= 100) kendra = it },
-              label = { Text("केंद्र") },
+              onValueChange = {
+                if (it.length <= 100) kendra = it
+                if (it.isNotBlank()) fieldErrors = fieldErrors - "kendra"
+              },
+              label = { Text("केंद्र *") },
+              isError = fieldErrors.containsKey("kendra"),
+              supportingText = fieldErrors["kendra"]?.let { err -> { Text(err) } },
               singleLine = true,
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1f).testTag("planner_kendra_input"),
             )
             OutlinedTextField(
               value = taluka,
-              onValueChange = { if (it.length <= 100) taluka = it },
-              label = { Text("तालुका") },
+              onValueChange = {
+                if (it.length <= 100) taluka = it
+                if (it.isNotBlank()) fieldErrors = fieldErrors - "taluka"
+              },
+              label = { Text("तालुका *") },
+              isError = fieldErrors.containsKey("taluka"),
+              supportingText = fieldErrors["taluka"]?.let { err -> { Text(err) } },
               singleLine = true,
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1f).testTag("planner_taluka_input"),
             )
             OutlinedTextField(
               value = district,
-              onValueChange = { if (it.length <= 100) district = it },
-              label = { Text("जिल्हा") },
+              onValueChange = {
+                if (it.length <= 100) district = it
+                if (it.isNotBlank()) fieldErrors = fieldErrors - "district"
+              },
+              label = { Text("जिल्हा *") },
+              isError = fieldErrors.containsKey("district"),
+              supportingText = fieldErrors["district"]?.let { err -> { Text(err) } },
               singleLine = true,
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1f).testTag("planner_district_input"),
             )
           }
 
@@ -312,7 +383,7 @@ fun PlannerFormScreen(
 
           if (!combinedMode) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-              gradeSubjects.forEach { subj ->
+              (gradeSubjects + singleSubject).filter { it.isNotBlank() }.distinct().forEach { subj ->
                 FilterChip(
                   selected = singleSubject == subj,
                   onClick = { singleSubject = subj },
@@ -398,6 +469,18 @@ fun PlannerFormScreen(
             }
           }
 
+          if (cloudRefFiles.isNotEmpty()) {
+            OutlinedButton(
+              onClick = { showPickCloudFileDialog = true },
+              enabled = !isBusy,
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("load_cloud_file_button"),
+            ) {
+              Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("क्लाउडवर जतन संदर्भ फाइल जोडा (${cloudRefFiles.size})")
+            }
+          }
+
           OutlinedTextField(
             value = annualPlanText,
             onValueChange = { if (it.length <= 20000) annualPlanText = it },
@@ -442,13 +525,28 @@ fun PlannerFormScreen(
           ) {
             Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("दस्तऐवज अपलोड करा (PDF, प्रतिमा, TXT, CSV, MD)")
+            Text("दस्तऐवज जोडा (PDF, प्रतिमा, TXT, CSV, MD)")
           }
+
+          Text(
+            text = "टीप: जोडलेल्या फाइल्स AI नियोजनासाठी वापरल्या जातात; हवे असल्यास आपण 'क्लाउडवर जतन करा' निवडून त्या आपल्या खात्यात सुरक्षित ठेवू शकता.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
 
           uploadedFiles.forEachIndexed { idx, file ->
             UploadedFileRoleCard(
               file = file,
+              isBusy = isBusy,
               onRoleChange = { newRole -> uploadedFiles[idx] = file.copy(role = newRole) },
+              onSaveToCloud = {
+                onUploadRefFileToCloud(file) { storagePath ->
+                  val curIdx = uploadedFiles.indexOfFirst { it.id == file.id }
+                  if (curIdx >= 0) {
+                    uploadedFiles[curIdx] = uploadedFiles[curIdx].copy(cloudStoragePath = storagePath)
+                  }
+                }
+              },
               onRemove = { uploadedFiles.removeAt(idx) },
             )
           }
@@ -460,7 +558,7 @@ fun PlannerFormScreen(
           Surface(
             color = MaterialTheme.colorScheme.errorContainer,
             shape = MaterialTheme.shapes.medium,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("planner_ai_error_banner"),
           ) {
             Row(
               modifier = Modifier.padding(12.dp),
@@ -483,18 +581,32 @@ fun PlannerFormScreen(
 
       // Generate Buttons
       item {
-        val workingDays = (workingDaysText.toIntOrNull() ?: 22).coerceIn(0, 31)
+        val workingDaysSafe = (PlannerValidator.validateWorkingDays(workingDaysText) ?: 22)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Button(
             onClick = {
-              if (combinedError) {
-                onShowMessage("संयुक्त विषय मोडमध्ये कृपया किमान २ विषय निवडा.")
+              val validation = PlannerValidator.validateForAiGeneration(
+                academicYear = academicYear,
+                standard = selectedGrade,
+                monthName = selectedMonth.name,
+                subjects = activeSubjects,
+                combinedMode = combinedMode,
+                schoolName = schoolName,
+                kendra = kendra,
+                taluka = taluka,
+                district = district,
+                workingDaysRaw = workingDaysText,
+              )
+              fieldErrors = validation.fieldErrors
+              if (!validation.isValid) {
+                onShowMessage(validation.summaryError ?: "कृपया सर्व आवश्यक माहिती भरा.")
                 return@Button
               }
               onGenerateWithAi(
                 selectedMonth.index,
+                workingDaysText,
                 PlannerGenerationRequest(
-                  academicYear = academicYear.trim().ifBlank { "२०२६-२७" },
+                  academicYear = academicYear.trim(),
                   standard = selectedGrade,
                   monthName = selectedMonth.name,
                   subjects = activeSubjects,
@@ -503,7 +615,7 @@ fun PlannerFormScreen(
                   kendra = kendra.trim(),
                   taluka = taluka.trim(),
                   district = district.trim(),
-                  workingDays = workingDays,
+                  workingDays = workingDaysSafe,
                   workingDaysNotes = workingDaysNotes.trim(),
                   annualPlanText = annualPlanText.trim(),
                   textbookText = textbookText.trim(),
@@ -549,7 +661,7 @@ fun PlannerFormScreen(
                 kendra.trim(),
                 taluka.trim(),
                 district.trim(),
-                workingDays,
+                workingDaysSafe,
                 workingDaysNotes.trim(),
               )
             },
@@ -576,8 +688,14 @@ fun PlannerFormScreen(
             Card(
               onClick = {
                 annualPlanText = ref.referenceText
-                selectedGrade = ref.standard
-                if (!combinedMode) singleSubject = ref.subject
+                selectedGrade = ref.standard.ifBlank { selectedGrade }
+                academicYear = ref.academicYear.ifBlank { academicYear }
+                val subj = ref.subject.trim()
+                if (subj.isNotBlank()) {
+                  if (!combinedMode) singleSubject = subj
+                  else if (!combinedSubjects.contains(subj)) combinedSubjects.add(subj)
+                }
+                loadedRefNotice = "'${ref.title}' (${ref.standard} • ${ref.subject} • ${ref.academicYear}) संदर्भ लोड झाला."
                 showPickAnnualRefDialog = false
               },
               border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -594,6 +712,40 @@ fun PlannerFormScreen(
       },
       confirmButton = {
         TextButton(onClick = { showPickAnnualRefDialog = false }) { Text("बंद करा") }
+      },
+    )
+  }
+
+  if (showPickCloudFileDialog) {
+    AlertDialog(
+      onDismissRequest = { showPickCloudFileDialog = false },
+      title = { Text("क्लाउड संदर्भ फाइल निवडा") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          cloudRefFiles.take(10).forEach { meta ->
+            Card(
+              onClick = {
+                showPickCloudFileDialog = false
+                onAttachCloudRefFile(meta) { attached ->
+                  if (uploadedFiles.none { it.cloudStoragePath == meta.storagePath }) {
+                    uploadedFiles.add(attached)
+                  }
+                }
+              },
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(modifier = Modifier.padding(12.dp)) {
+                Text(meta.fileName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("${meta.roleEnum.marathiLabel} • ${(meta.sizeBytes / 1024).coerceAtLeast(1)} KB", style = MaterialTheme.typography.bodySmall)
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showPickCloudFileDialog = false }) { Text("बंद करा") }
       },
     )
   }
@@ -629,7 +781,9 @@ private fun AcademicCard(
 @Composable
 private fun UploadedFileRoleCard(
   file: UploadedRefFile,
+  isBusy: Boolean,
   onRoleChange: (ReferenceFileRole) -> Unit,
+  onSaveToCloud: () -> Unit,
   onRemove: () -> Unit,
 ) {
   var expanded by remember { mutableStateOf(false) }
@@ -639,36 +793,63 @@ private fun UploadedFileRoleCard(
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     modifier = Modifier.fillMaxWidth(),
   ) {
-    Row(
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(file.fileName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("${(file.sizeBytes / 1024).coerceAtLeast(1)} KB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      }
-      Box {
-        FilterChip(
-          selected = true,
-          onClick = { expanded = true },
-          label = { Text(file.role.marathiLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-        )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-          ReferenceFileRole.entries.forEach { role ->
-            DropdownMenuItem(
-              text = { Text(role.marathiLabel) },
-              onClick = {
-                onRoleChange(role)
-                expanded = false
-              },
-            )
+    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Text(file.fileName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text("${(file.sizeBytes / 1024).coerceAtLeast(1)} KB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box {
+          FilterChip(
+            selected = true,
+            onClick = { expanded = true },
+            label = { Text(file.role.marathiLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+          )
+          DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            ReferenceFileRole.entries.forEach { role ->
+              DropdownMenuItem(
+                text = { Text(role.marathiLabel) },
+                onClick = {
+                  onRoleChange(role)
+                  expanded = false
+                },
+              )
+            }
           }
         }
+        IconButton(onClick = onRemove) {
+          Icon(Icons.Rounded.Close, contentDescription = "फाइल काढा", tint = MaterialTheme.colorScheme.error)
+        }
       }
-      IconButton(onClick = onRemove) {
-        Icon(Icons.Rounded.Close, contentDescription = "फाइल काढा", tint = MaterialTheme.colorScheme.error)
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        if (file.cloudStoragePath.isNullOrBlank()) {
+          TextButton(
+            onClick = onSaveToCloud,
+            enabled = !isBusy,
+            modifier = Modifier.testTag("save_file_to_cloud_${file.id}"),
+          ) {
+            Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("क्लाउडवर जतन करा (ऐच्छिक)", style = MaterialTheme.typography.labelSmall)
+          }
+        } else {
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Rounded.CloudDone, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
+            Text("क्लाउडवर सुरक्षित", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+          }
+        }
       }
     }
   }

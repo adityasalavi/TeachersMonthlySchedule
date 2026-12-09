@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -54,8 +55,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.firebase.PlanDraftEntryInput
+import com.example.data.model.ALL_SUBJECTS_FILTER
 import com.example.data.model.ExportFileFormat
 import com.example.data.model.MonthlyPlan
+import com.example.data.model.PatrakFilterHelper
 import com.example.data.model.PlanEntry
 import com.example.data.model.UserProfile
 import com.example.ui.viewmodel.UiState
@@ -79,8 +82,12 @@ fun PlanWorkspaceScreen(
   profile: UserProfile?,
   entriesState: UiState<List<PlanEntry>>,
   isBusy: Boolean,
+  isOnline: Boolean,
+  refiningEntryId: String?,
+  unitRefineError: String?,
   onGoToCreate: () -> Unit,
   onGoToSaved: () -> Unit,
+  onClearUnitRefineError: () -> Unit,
   onUpdatePlanHeader: (
     title: String,
     monthIndex: Int,
@@ -99,10 +106,12 @@ fun PlanWorkspaceScreen(
   ) -> Unit,
   onInlineCellUpdate: (entryId: String, fieldKey: String, value: String, onDone: () -> Unit) -> Unit,
   onSaveEntry: (entryId: String?, input: PlanDraftEntryInput, existing: List<PlanEntry>, onDone: () -> Unit) -> Unit,
+  onToggleEntryCompleted: (entryId: String, completed: Boolean, existing: List<PlanEntry>) -> Unit,
+  onRefineUnitWithAi: (entry: PlanEntry, existing: List<PlanEntry>, instruction: String, onSuccess: () -> Unit) -> Unit,
   onDeleteEntry: (entryId: String, existing: List<PlanEntry>) -> Unit,
   onImportCsvRows: (uri: Uri, existing: List<PlanEntry>) -> Unit,
-  onExportFormat: (entries: List<PlanEntry>, format: ExportFileFormat) -> Unit,
-  onCopyToClipboard: (entries: List<PlanEntry>) -> Unit,
+  onExportFormat: (entries: List<PlanEntry>, format: ExportFileFormat, selectedSubjectFilter: String) -> Unit,
+  onCopyToClipboard: (entries: List<PlanEntry>, selectedSubjectFilter: String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   if (plan == null) {
@@ -133,9 +142,10 @@ fun PlanWorkspaceScreen(
 
   val allEntries = (entriesState as? UiState.Success)?.data.orEmpty()
   var selectedSubView by remember { mutableStateOf(WorkspaceSubView.TABLE) }
-  var selectedSubjectFilter by remember(plan.id) { mutableStateOf("सर्व विषय") }
+  var selectedSubjectFilter by remember(plan.id) { mutableStateOf(ALL_SUBJECTS_FILTER) }
   var cellEditReq by remember { mutableStateOf<CellEditRequest?>(null) }
   var editingEntryDialog by remember { mutableStateOf<PlanEntry?>(null) }
+  var refineTargetEntry by remember { mutableStateOf<PlanEntry?>(null) }
   var showAddEntryDialog by remember { mutableStateOf(false) }
   var showEditHeaderDialog by remember { mutableStateOf(false) }
 
@@ -146,9 +156,12 @@ fun PlanWorkspaceScreen(
   val planSubjects = remember(plan, allEntries) {
     (plan.effectiveSubjects + allEntries.map { it.subjectName }.filter { it.isNotBlank() }).distinct()
   }
-  val filteredEntries = remember(allEntries, selectedSubjectFilter) {
-    if (selectedSubjectFilter == "सर्व विषय") allEntries
-    else allEntries.filter { it.subjectName == selectedSubjectFilter }
+  val filteredEntries = remember(allEntries, selectedSubjectFilter, planSubjects) {
+    PatrakFilterHelper.filterEntriesBySubject(
+      entries = allEntries,
+      selectedSubjectFilter = selectedSubjectFilter,
+      fallbackSubject = planSubjects.firstOrNull().orEmpty(),
+    )
   }
   val canDeleteRow = allEntries.size > 1
 
@@ -170,8 +183,18 @@ fun PlanWorkspaceScreen(
         ) {
           Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("${plan.monthName} • ${plan.academicYear}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                  Text("${plan.monthName} • ${plan.academicYear}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                  Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = CircleShape) {
+                    Text(
+                      text = "${plan.statusEnum.marathiLabel} (${plan.completedEntries}/${plan.totalEntries})",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                  }
+                }
                 Text("${plan.standard}  |  विषय: ${plan.subject}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
               }
               IconButton(onClick = { showEditHeaderDialog = true }, modifier = Modifier.testTag("edit_header_button")) {
@@ -187,42 +210,50 @@ fun PlanWorkspaceScreen(
               Text(plan.workingDaysInfo, style = MaterialTheme.typography.bodySmall)
             }
 
+            if (selectedSubjectFilter != ALL_SUBJECTS_FILTER) {
+              Text(
+                text = "निर्यात फिल्टर सक्रिय: फक्त '$selectedSubjectFilter' विषयाचे ${filteredEntries.size} घटक PDF/Word/CSV/कॉपीमध्ये येतील.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+
             // Export Actions Row (PDF, CSV, Word .doc, Copy, CSV Import)
             Row(
               modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Button(
-                onClick = { onExportFormat(allEntries, ExportFileFormat.PDF) },
+                onClick = { onExportFormat(filteredEntries, ExportFileFormat.PDF, selectedSubjectFilter) },
                 enabled = !isBusy,
-                modifier = Modifier.height(44.dp).testTag("export_pdf_button"),
+                modifier = Modifier.height(48.dp).testTag("export_pdf_button"),
               ) {
                 Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("PDF (A4)", style = MaterialTheme.typography.labelMedium)
               }
               OutlinedButton(
-                onClick = { onExportFormat(allEntries, ExportFileFormat.DOC) },
+                onClick = { onExportFormat(filteredEntries, ExportFileFormat.DOC, selectedSubjectFilter) },
                 enabled = !isBusy,
-                modifier = Modifier.height(44.dp).testTag("export_doc_button"),
+                modifier = Modifier.height(48.dp).testTag("export_doc_button"),
               ) {
                 Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("Word (.doc)", style = MaterialTheme.typography.labelMedium)
               }
               OutlinedButton(
-                onClick = { onExportFormat(allEntries, ExportFileFormat.CSV) },
+                onClick = { onExportFormat(filteredEntries, ExportFileFormat.CSV, selectedSubjectFilter) },
                 enabled = !isBusy,
-                modifier = Modifier.height(44.dp).testTag("export_csv_button"),
+                modifier = Modifier.height(48.dp).testTag("export_csv_button"),
               ) {
                 Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
                 Text("CSV", style = MaterialTheme.typography.labelMedium)
               }
               OutlinedButton(
-                onClick = { onCopyToClipboard(allEntries) },
+                onClick = { onCopyToClipboard(filteredEntries, selectedSubjectFilter) },
                 enabled = !isBusy,
-                modifier = Modifier.height(44.dp).testTag("copy_plan_button"),
+                modifier = Modifier.height(48.dp).testTag("copy_plan_button"),
               ) {
                 Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
@@ -231,7 +262,7 @@ fun PlanWorkspaceScreen(
               OutlinedButton(
                 onClick = { csvPicker.launch(arrayOf("text/csv", "text/plain", "application/json", "*/*")) },
                 enabled = !isBusy,
-                modifier = Modifier.height(44.dp).testTag("import_csv_rows_button"),
+                modifier = Modifier.height(48.dp).testTag("import_csv_rows_button"),
               ) {
                 Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
@@ -264,7 +295,7 @@ fun PlanWorkspaceScreen(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            (listOf("सर्व विषय") + planSubjects).forEach { subj ->
+            (listOf(ALL_SUBJECTS_FILTER) + planSubjects).forEach { subj ->
               FilterChip(
                 selected = selectedSubjectFilter == subj,
                 onClick = { selectedSubjectFilter = subj },
@@ -316,8 +347,16 @@ fun PlanWorkspaceScreen(
                   index = idx,
                   entry = entry,
                   canDeleteRow = canDeleteRow,
+                  isRefining = refiningEntryId == entry.id,
                   onEdit = { editingEntryDialog = entry },
                   onDelete = { onDeleteEntry(entry.id, allEntries) },
+                  onToggleCompleted = { nextVal ->
+                    onToggleEntryCompleted(entry.id, nextVal, allEntries)
+                  },
+                  onRefineWithAi = {
+                    onClearUnitRefineError()
+                    refineTargetEntry = entry
+                  },
                 )
               }
             }
@@ -345,10 +384,31 @@ fun PlanWorkspaceScreen(
     )
   }
 
+  refineTargetEntry?.let { entry ->
+    RefineUnitDialog(
+      entry = entry,
+      isBusy = refiningEntryId == entry.id,
+      errorMessage = unitRefineError,
+      onDismiss = {
+        onClearUnitRefineError()
+        refineTargetEntry = null
+      },
+      onRefine = { instruction ->
+        if (!isOnline) {
+          onRefineUnitWithAi(entry, allEntries, instruction) { refineTargetEntry = null }
+        } else {
+          onRefineUnitWithAi(entry, allEntries, instruction) {
+            refineTargetEntry = null
+          }
+        }
+      },
+    )
+  }
+
   if (showAddEntryDialog || editingEntryDialog != null) {
     CreateOrEditEntryDialog(
       existingEntry = editingEntryDialog,
-      defaultSubject = if (selectedSubjectFilter != "सर्व विषय") selectedSubjectFilter else planSubjects.firstOrNull().orEmpty(),
+      defaultSubject = if (selectedSubjectFilter != ALL_SUBJECTS_FILTER) selectedSubjectFilter else planSubjects.firstOrNull().orEmpty(),
       availableSubjects = planSubjects,
       isBusy = isBusy,
       onDismiss = {

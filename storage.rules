@@ -1,0 +1,40 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Global safety net: deny all by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidFileId(fileId) {
+      return fileId.size() >= 1 &&
+             fileId.size() <= 128 &&
+             fileId.matches('^[a-zA-Z0-9_.\\-]+$');
+    }
+
+    function isAllowedRefUpload() {
+      return request.resource != null &&
+             request.resource.size > 0 &&
+             request.resource.size <= 10 * 1024 * 1024 &&
+             request.resource.contentType != null &&
+             request.resource.contentType.matches('^(application/pdf|image/(png|jpeg|jpg|webp)|text/(plain|csv|markdown|comma-separated-values))$');
+    }
+
+    match /users/{userId}/references/{fileId} {
+      allow get, list: if isOwner(userId) && isValidFileId(fileId);
+      allow create, update: if isOwner(userId) &&
+                               isValidFileId(fileId) &&
+                               isAllowedRefUpload();
+      allow delete: if isOwner(userId) && isValidFileId(fileId);
+    }
+  }
+}

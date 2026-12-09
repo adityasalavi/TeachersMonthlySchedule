@@ -43,7 +43,33 @@ data class UploadedRefFile(
   val mimeType: String,
   val sizeBytes: Long,
   val role: ReferenceFileRole = ReferenceFileRole.ANNUAL_PLAN,
+  val cloudStoragePath: String? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class VerificationCheckItem(
+  val criterion: String = "",
+  val passed: Boolean = false,
+  val note: String = "",
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ReferenceFileMetadata(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val fileName: String = "",
+  val mimeType: String = "",
+  val sizeBytes: Long = 0L,
+  val role: String = ReferenceFileRole.ANNUAL_PLAN.name,
+  val storagePath: String = "",
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  val roleEnum: ReferenceFileRole
+    get() = ReferenceFileRole.entries.firstOrNull { it.name == role } ?: ReferenceFileRole.ANNUAL_PLAN
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -93,6 +119,7 @@ data class MonthlyPlan(
   val discrepancies: List<String> = emptyList(),
   val missingInfoNotices: List<String> = emptyList(),
   val verificationChecklist: List<String> = emptyList(),
+  val verificationChecklistItems: List<VerificationCheckItem> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
@@ -102,6 +129,17 @@ data class MonthlyPlan(
   val effectiveSubjects: List<String>
     get() = subjectsList.ifEmpty {
       subject.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+  val resolvedChecklistItems: List<VerificationCheckItem>
+    get() = verificationChecklistItems.ifEmpty {
+      verificationChecklist.map { text ->
+        VerificationCheckItem(
+          criterion = text,
+          passed = false,
+          note = "तपशीलवार पडताळणीसाठी शिक्षकांनी मूळ संदर्भाशी पडताळून पहावे.",
+        )
+      }
     }
 }
 
@@ -232,13 +270,15 @@ object MarathiCurriculumDefaults {
 
   fun subjectsForGrade(standard: String): List<String> = when {
     standard.contains("१") || standard.contains("२") ->
-      listOf("मराठी", "गणित", "इंग्रजी", "खेळू करू शिकू")
-    standard.contains("३") || standard.contains("४") ->
-      listOf("मराठी", "गणित", "इंग्रजी", "परिसर अभ्यास - १", "परिसर अभ्यास - २", "खेळू करू शिकू")
+      listOf("मराठी", "गणित", "इंग्रजी", "खेळू करू शिकू", "कला व कार्यानुभव")
+    standard.contains("३") ->
+      listOf("मराठी", "गणित", "इंग्रजी", "परिसर अभ्यास", "खेळू करू शिकू", "कला व कार्यानुभव")
+    standard.contains("४") ->
+      listOf("मराठी", "गणित", "इंग्रजी", "परिसर अभ्यास भाग - १", "परिसर अभ्यास भाग - २", "खेळू करू शिकू", "कला व कार्यानुभव")
     standard.contains("५") ->
-      listOf("मराठी", "हिंदी", "इंग्रजी", "गणित", "परिसर अभ्यास - १", "परिसर अभ्यास - २", "कला / कार्यानुभव", "शारीरिक शिक्षण")
+      listOf("मराठी", "हिंदी", "इंग्रजी", "गणित", "परिसर अभ्यास भाग - १", "परिसर अभ्यास भाग - २", "कला व कार्यानुभव", "शारीरिक शिक्षण")
     else ->
-      listOf("मराठी", "हिंदी", "इंग्रजी", "गणित", "सामान्य विज्ञान", "इतिहास व नागरिकशास्त्र", "भूगोल", "कला / कार्यानुभव", "शारीरिक शिक्षण")
+      listOf("मराठी", "हिंदी", "इंग्रजी", "गणित", "सामान्य विज्ञान", "इतिहास व नागरिकशास्त्र", "भूगोल", "कला व कार्यानुभव", "शारीरिक शिक्षण")
   }
 
   val allSubjects = listOf(
@@ -246,13 +286,14 @@ object MarathiCurriculumDefaults {
     "गणित",
     "इंग्रजी",
     "हिंदी",
-    "परिसर अभ्यास - १",
-    "परिसर अभ्यास - २",
+    "परिसर अभ्यास",
+    "परिसर अभ्यास भाग - १",
+    "परिसर अभ्यास भाग - २",
     "सामान्य विज्ञान",
     "इतिहास व नागरिकशास्त्र",
     "भूगोल",
     "खेळू करू शिकू",
-    "कला / कार्यानुभव",
+    "कला व कार्यानुभव",
     "शारीरिक शिक्षण",
   )
 

@@ -40,7 +40,7 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated access is denied across all user collections", async () => {
+test("Unauthenticated access is denied across all user collections including reference_files", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(
@@ -49,9 +49,12 @@ test("Unauthenticated access is denied across all user collections", async () =>
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).collection("annual_references").get()
   );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("reference_files").get()
+  );
 });
 
-test("Owner can create and update MonthlyPlan, 10-column PlanEntry, AnnualReference, and GeneratedFile", async () => {
+test("Owner can create and update MonthlyPlan with structured verificationChecklistItems, PlanEntry, AnnualReference, ReferenceFileMetadata, and GeneratedFile", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const now = new Date(Date.now() - 2000);
 
@@ -100,6 +103,13 @@ test("Owner can create and update MonthlyPlan, 10-column PlanEntry, AnnualRefere
       discrepancies: [],
       missingInfoNotices: [],
       verificationChecklist: ["सर्व घटक समाविष्ट"],
+      verificationChecklistItems: [
+        {
+          criterion: "वार्षिक नियोजन संदर्भ तपासला",
+          passed: true,
+          note: "शिक्षकांनी अपलोड केलेल्या वार्षिक नियोजनानुसार घटक घेतले आहेत.",
+        },
+      ],
       createdAt: now,
       updatedAt: now,
     })
@@ -160,6 +170,24 @@ test("Owner can create and update MonthlyPlan, 10-column PlanEntry, AnnualRefere
     aliceDb
       .collection("users")
       .doc(ALICE_UID)
+      .collection("reference_files")
+      .doc("ref_file_1")
+      .set({
+        userId: ALICE_UID,
+        fileName: "annual_plan.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 204800,
+        role: "ANNUAL_PLAN",
+        storagePath: `users/${ALICE_UID}/references/ref_file_1`,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
       .collection("generated_files")
       .doc("file_1")
       .set({
@@ -181,7 +209,48 @@ test("Owner can create and update MonthlyPlan, 10-column PlanEntry, AnnualRefere
   );
 });
 
-test("Cross-user reads and writes are strictly rejected", async () => {
+test("ReferenceFileMetadata rejects invalid size, unsupported role, or cross-user storagePath", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("reference_files")
+      .doc("bad_path_file")
+      .set({
+        userId: ALICE_UID,
+        fileName: "hack.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1024,
+        role: "ANNUAL_PLAN",
+        storagePath: `users/${BOB_UID}/references/bad_path_file`,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("reference_files")
+      .doc("oversize_file")
+      .set({
+        userId: ALICE_UID,
+        fileName: "huge.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 11 * 1024 * 1024,
+        role: "ANNUAL_PLAN",
+        storagePath: `users/${ALICE_UID}/references/oversize_file`,
+        createdAt: now,
+        updatedAt: now,
+      })
+  );
+});
+
+test("Cross-user reads and writes are strictly rejected across annual_references and reference_files", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     const now = new Date(Date.now() - 2000);
@@ -192,6 +261,16 @@ test("Cross-user reads and writes are strictly rejected", async () => {
       subject: "गणित",
       academicYear: "२०२६-२७",
       referenceText: "Content",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("users").doc(BOB_UID).collection("reference_files").doc("bob_file").set({
+      userId: BOB_UID,
+      fileName: "bob.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 1024,
+      role: "ANNUAL_PLAN",
+      storagePath: `users/${BOB_UID}/references/bob_file`,
       createdAt: now,
       updatedAt: now,
     });
@@ -208,5 +287,11 @@ test("Cross-user reads and writes are strictly rejected", async () => {
       .collection("annual_references")
       .doc("bob_ref")
       .update({ title: "Hijacked" })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).collection("reference_files").doc("bob_file").get()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).collection("reference_files").doc("bob_file").delete()
   );
 });

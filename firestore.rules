@@ -46,6 +46,15 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidChecklistItem(item) {
+      return item is map &&
+             item.keys().hasAll(['criterion', 'passed', 'note']) &&
+             item.keys().hasOnly(['criterion', 'passed', 'note']) &&
+             item.criterion is string && item.criterion.size() <= 250 &&
+             item.passed is bool &&
+             item.note is string && item.note.size() <= 500;
+    }
+
     function isValidMonthlyPlan(data, userId) {
       return data.userId is string && data.userId == userId &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
@@ -73,6 +82,7 @@ service cloud.firestore {
              (!('discrepancies' in data) || (data.discrepancies is list && data.discrepancies.size() <= 30)) &&
              (!('missingInfoNotices' in data) || (data.missingInfoNotices is list && data.missingInfoNotices.size() <= 30)) &&
              (!('verificationChecklist' in data) || (data.verificationChecklist is list && data.verificationChecklist.size() <= 30)) &&
+             (!('verificationChecklistItems' in data) || (data.verificationChecklistItems is list && data.verificationChecklistItems.size() <= 30 && (data.verificationChecklistItems.size() == 0 || isValidChecklistItem(data.verificationChecklistItems[0])))) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -113,6 +123,18 @@ service cloud.firestore {
              data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 30 &&
              data.referenceText is string && data.referenceText.size() >= 1 && data.referenceText.size() <= 40000 &&
              (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 150)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReferenceFileMetadata(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+             data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 10485760 &&
+             data.role in ['ANNUAL_PLAN', 'TEXTBOOK_INDEX', 'LEARNING_OUTCOMES', 'TEACHER_GUIDE'] &&
+             data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 400 &&
+             data.storagePath.matches('^users/' + userId + '/references/[a-zA-Z0-9_.\\-]+$') &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -180,6 +202,7 @@ service cloud.firestore {
                            'status', 'totalEntries', 'completedEntries', 'notes',
                            'annualPlanProvided', 'annualPlanStatus', 'sourcePriorityUsed',
                            'discrepancies', 'missingInfoNotices', 'verificationChecklist',
+                           'verificationChecklistItems',
                            'createdAt', 'updatedAt'
                          ]) &&
                          isValidMonthlyPlan(incoming(), userId);
@@ -197,6 +220,7 @@ service cloud.firestore {
                            'status', 'totalEntries', 'completedEntries', 'notes',
                            'annualPlanProvided', 'annualPlanStatus', 'sourcePriorityUsed',
                            'discrepancies', 'missingInfoNotices', 'verificationChecklist',
+                           'verificationChecklistItems',
                            'updatedAt'
                          ]);
 
@@ -273,6 +297,35 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(refId);
+      }
+
+      match /reference_files/{fileId} {
+        allow get: if isOwner(userId) && isValidId(fileId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(fileId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'fileName', 'mimeType', 'sizeBytes', 'role',
+                           'storagePath', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'fileName', 'mimeType', 'sizeBytes', 'role',
+                           'storagePath', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidReferenceFileMetadata(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(fileId) &&
+                         isValidReferenceFileMetadata(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().storagePath == existing().storagePath &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'fileName', 'role', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(fileId);
       }
 
       match /generated_files/{fileId} {

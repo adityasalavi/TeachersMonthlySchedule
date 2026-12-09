@@ -6,9 +6,14 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.example.data.firebase.PlanDraftEntryInput
 import com.example.data.firebase.QualityReportInput
+import com.example.data.model.MAX_REFERENCE_FILE_BYTES
 import com.example.data.model.MarathiCurriculumDefaults
+import com.example.data.model.MonthlyPlan
+import com.example.data.model.PlanEntry
+import com.example.data.model.PlannerValidator
 import com.example.data.model.ReferenceFileRole
 import com.example.data.model.UploadedRefFile
+import com.example.data.model.VerificationCheckItem
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -28,7 +33,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import org.json.JSONObject
 
 data class PlannerGenerationRequest(
   val academicYear: String,
@@ -55,12 +59,18 @@ data class GeneratedMonthlyPlanResult(
   val qualityReport: QualityReportInput,
 )
 
+data class UnitRefinementRequest(
+  val plan: MonthlyPlan,
+  val existingEntry: PlanEntry,
+  val teacherInstruction: String,
+)
+
 object MonthlyPlannerAiService {
 
   private const val TAG = "MonthlyPlannerAI"
   private const val PRIMARY_TIMEOUT_MS = 28_000L
   private const val FALLBACK_TIMEOUT_MS = 35_000L
-  const val MAX_FILE_BYTES = 10L * 1024L * 1024L
+  const val MAX_FILE_BYTES = MAX_REFERENCE_FILE_BYTES
 
   private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
   private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -78,10 +88,10 @@ object MonthlyPlannerAiService {
 
   private val unitSchema = Schema.obj(
     properties = mapOf(
-      "subjectName" to Schema.string(description = "Subject name in Marathi"),
+      "subjectName" to Schema.string(description = "Subject name in Marathi matching the chosen subject"),
       "lessonUnit" to Schema.string(description = "Lesson or unit name"),
       "content" to Schema.string(description = "Key concepts/sub-units covered"),
-      "learningOutcomes" to Schema.string(description = "Core Maharashtra learning outcomes"),
+      "learningOutcomes" to Schema.string(description = "Core Maharashtra SCERT learning outcomes"),
       "microOutcomes" to Schema.string(description = "Micro-level observable learning outcomes"),
       "teacherGuidedSession" to Schema.string(description = "Teacher-led explanation and concrete activities"),
       "groupWorkSession" to Schema.string(description = "Peer/group learning activity"),
@@ -92,14 +102,22 @@ object MonthlyPlannerAiService {
     )
   )
 
+  private val checklistItemSchema = Schema.obj(
+    properties = mapOf(
+      "criterion" to Schema.string(description = "Verification check criterion in Marathi"),
+      "passed" to Schema.boolean(description = "True ONLY if directly verified by teacher-supplied sources; false if inferred or unverified"),
+      "note" to Schema.string(description = "Clear Marathi explanation of what was verified or what teacher must cross-check"),
+    )
+  )
+
   private val qualityReportSchema = Schema.obj(
     properties = mapOf(
       "annualPlanProvided" to Schema.boolean(description = "True only if teacher provided annual plan text or annual plan file"),
-      "annualPlanStatus" to Schema.string(description = "Clear Marathi explanation of annual plan usage/absence"),
+      "annualPlanStatus" to Schema.string(description = "Clear Marathi explanation of annual plan usage or absence"),
       "sourcePriorityUsed" to Schema.array(items = Schema.string(), description = "Priority order of sources actually used"),
       "discrepancies" to Schema.array(items = Schema.string(), description = "Any contradictions found between uploaded sources"),
       "missingInfoNotices" to Schema.array(items = Schema.string(), description = "Missing official details not supplied by teacher"),
-      "verificationChecklist" to Schema.array(items = Schema.string(), description = "Verification checks teacher should confirm"),
+      "verificationChecklist" to Schema.array(items = checklistItemSchema, description = "Structured verification checklist with passed flag and Marathi notes"),
     )
   )
 
@@ -115,19 +133,41 @@ object MonthlyPlannerAiService {
   private val plannerSystemInstruction = content {
     text(
       """
-      तुम्ही महाराष्ट्र राज्य शैक्षणिक संशोधन व प्रशिक्षण परिषद (SCERT Maharashtra / बालभारती) अभ्यासक्रमानुसार काम करणारे तज्ज्ञ 'स्मार्ट मासिक नियोजन AI' सहाय्यक आहात.
-      नियम:
-      1. संपूर्ण मजकूर नैसर्गिक, अचूक आणि व्यावहारिक मराठीत द्या.
-      2. प्रत्येक घटकात सर्व ११ क्षेत्रे (subjectName, lessonUnit, content, learningOutcomes, microOutcomes, teacherGuidedSession, groupWorkSession, individualPractice, materialsAndPrep, assessment, parentActivities) स्पष्ट व उपयुक्त भरा.
-      3. स्रोत प्राधान्यक्रम पाळा: प्रथम शिक्षकांनी दिलेले वार्षिक नियोजन, नंतर पाठ्यपुस्तक/अनुक्रमणिका, नंतर अधिकृत अध्ययन निष्पत्ती, नंतर शिक्षक मार्गदर्शिका.
-      4. शिक्षकांनी न दिलेले अधिकृत पाठ क्रमांक, अध्ययन निष्पत्ती कोड किंवा शाळेचे सुट्ट्यांचे दिवस स्वतःहून खोटे जोडू नका; माहिती गहाळ असल्यास 'missingInfoNotices' व 'annualPlanStatus' मध्ये प्रामाणिकपणे नमूद करा.
-      5. इयत्तेनुसार अध्यापन भर ठेवा: इयत्ता १-२ खेळ व मूर्त कृती; इयत्ता ३-४ निरीक्षण व उपयोजन; इयत्ता ५-६ तर्कशुद्ध विचार; इयत्ता ७-८ विश्लेषण व सुरक्षित प्रयोग.
-      6. संयुक्त विषय (Combined mode) असल्यास निवडलेल्या प्रत्येक विषयासाठी स्वतंत्र घटक ओळी तयार करा.
+      तुम्ही महाराष्ट्र राज्य शैक्षणिक संशोधन व प्रशिक्षण परिषद (SCERT Maharashtra / बालभारती) अभ्यासक्रमानुसार काम करणारे तज्ज्ञ 'स्मार्ट मासिक नियोजन AI – २०२६-२७' सहाय्यक आहात.
+      कठोर नियम:
+      1. संपूर्ण आउटपुट अचूक, नैसर्गिक आणि शालेय नोंदीसाठी वापरण्यायोग्य मराठीत द्या.
+      2. प्रत्येक घटकात सर्व ११ की (subjectName, lessonUnit, content, learningOutcomes, microOutcomes, teacherGuidedSession, groupWorkSession, individualPractice, materialsAndPrep, assessment, parentActivities) अर्थपूर्ण, स्पष्ट व अपूर्ण न ठेवता भरा.
+      3. स्रोत प्राधान्यक्रम काटेकोरपणे पाळा:
+         (१) शिक्षकांनी अपलोड केलेले किंवा दिलेले अधिकृत वार्षिक नियोजन
+         (२) पाठ्यपुस्तक संदर्भ / अनुक्रमणिका
+         (३) अधिकृत अध्ययन निष्पत्ती (SCERT)
+         (४) शिक्षक मार्गदर्शिका
+         (५) इतर विश्वासार्ह महाराष्ट्र शैक्षणिक संदर्भ.
+      4. प्रामाणिकपणाचा नियम: शिक्षकांनी न दिलेले अधिकृत पाठ क्रमांक, अध्ययन निष्पत्ती कोड, अचूक तारखा, सुट्ट्या किंवा कामाचे दिवस स्वतःहून कधीही खोटे बनवू नका. माहिती गहाळ असल्यास किंवा स्रोतांमध्ये तफावत असल्यास ती 'missingInfoNotices', 'discrepancies', आणि 'annualPlanStatus' मध्ये स्पष्टपणे नमूद करा.
+      5. गुणवत्ता पडताळणी यादी (verificationChecklist): केवळ थेट दिलेल्या अधिकृत स्रोतातून खात्री झालेली बाबच 'passed: true' ठेवा; अंदाजित किंवा स्रोताशिवाय असलेली बाब कधीही verified (passed: true) दाखवू नका—ती 'passed: false' ठेवून 'note' मध्ये शिक्षकांनी काय तपासावे ते लिहा.
+      6. इयत्तेनुसार अध्यापन भर:
+         - इयत्ता १–२: खेळ, गाणी, गोष्टी आणि मूर्त कृती
+         - इयत्ता ३–४: निरीक्षण, संवाद आणि दैनंदिन उपयोजन
+         - इयत्ता ५–६: तर्कशुद्ध विचार, चर्चा आणि समस्या निराकरण
+         - इयत्ता ७–८: सखोल विश्लेषण, प्रकल्प आणि सुरक्षित प्रयोग.
+      7. संयुक्त विषय (Combined mode) असल्यास प्रत्येक निवडलेल्या विषयाचे घटक वेगळे तयार करून 'subjectName' मध्ये अचूक विषय नाव लिहा.
       """.trimIndent()
     )
   }
 
-  private fun buildConfig(level: ThinkingLevel) = generationConfig {
+  private val refineSystemInstruction = content {
+    text(
+      """
+      तुम्ही महाराष्ट्र शाळेच्या १० स्तंभी मासिक नियोजन पत्रकातील एका घटकाची गुणवत्ता वाढवणारे तज्ज्ञ मराठी शैक्षणिक सहाय्यक आहात.
+      नियम:
+      1. विद्यमान घटकातील विषय (subjectName), इयत्तेची पातळी आणि मूळ संदर्भ कायम ठेवून शिक्षकांच्या सूचनेनुसार आशय अधिक व्यावहारिक, स्पष्ट व कृतीशील करा.
+      2. शिक्षकांनी न दिलेले खोटे पाठ क्रमांक किंवा अधिकृत कोड स्वतःहून जोडू नका.
+      3. सर्व ११ JSON फील्ड्स (subjectName, lessonUnit, content, learningOutcomes, microOutcomes, teacherGuidedSession, groupWorkSession, individualPractice, materialsAndPrep, assessment, parentActivities) परिपूर्ण मराठीत भरा. कोणतेही रकाने रिकामे ठेवू नका.
+      """.trimIndent()
+    )
+  }
+
+  private fun buildPlannerConfig(level: ThinkingLevel) = generationConfig {
     responseMimeType = "application/json"
     responseSchema = plannerResponseSchema
     maxOutputTokens = 8192
@@ -136,10 +176,19 @@ object MonthlyPlannerAiService {
     }
   }
 
+  private fun buildUnitRefineConfig(level: ThinkingLevel) = generationConfig {
+    responseMimeType = "application/json"
+    responseSchema = unitSchema
+    maxOutputTokens = 4096
+    thinkingConfig = thinkingConfig {
+      thinkingLevel = level
+    }
+  }
+
   private val primaryModel by lazy {
     Firebase.ai.generativeModel(
       modelName = "gemini-4-hydrogen",
-      generationConfig = buildConfig(ThinkingLevel.LOW),
+      generationConfig = buildPlannerConfig(ThinkingLevel.LOW),
       systemInstruction = plannerSystemInstruction,
     )
   }
@@ -147,8 +196,24 @@ object MonthlyPlannerAiService {
   private val fallbackModel by lazy {
     Firebase.ai.generativeModel(
       modelName = "gemini-3.5-flash-lite",
-      generationConfig = buildConfig(ThinkingLevel.MINIMAL),
+      generationConfig = buildPlannerConfig(ThinkingLevel.MINIMAL),
       systemInstruction = plannerSystemInstruction,
+    )
+  }
+
+  private val refinePrimaryModel by lazy {
+    Firebase.ai.generativeModel(
+      modelName = "gemini-4-hydrogen",
+      generationConfig = buildUnitRefineConfig(ThinkingLevel.LOW),
+      systemInstruction = refineSystemInstruction,
+    )
+  }
+
+  private val refineFallbackModel by lazy {
+    Firebase.ai.generativeModel(
+      modelName = "gemini-3.5-flash-lite",
+      generationConfig = buildUnitRefineConfig(ThinkingLevel.MINIMAL),
+      systemInstruction = refineSystemInstruction,
     )
   }
 
@@ -170,17 +235,19 @@ object MonthlyPlannerAiService {
           size = stream.readBytes().size.toLong()
         }
       }
-      if (size > MAX_FILE_BYTES) {
-        return Result.failure(IllegalArgumentException("$name ही फाइल १० MB मर्यादेपेक्षा मोठी आहे."))
-      }
+      val effectiveSize = size.coerceAtLeast(0L)
       val mime = resolver.getType(uri) ?: guessMimeFromName(name)
+      val err = PlannerValidator.validateReferenceFile(name, mime, effectiveSize)
+      if (err != null) {
+        return Result.failure(IllegalArgumentException(err))
+      }
       Result.success(
         UploadedRefFile(
           id = "${System.currentTimeMillis()}_${name.hashCode()}",
           uri = uri,
           fileName = name,
           mimeType = mime,
-          sizeBytes = size.coerceAtLeast(0L),
+          sizeBytes = effectiveSize,
           role = ReferenceFileRole.ANNUAL_PLAN,
         )
       )
@@ -218,7 +285,11 @@ object MonthlyPlannerAiService {
       if (rawJson.isBlank()) {
         return Result.failure(IllegalStateException("Gemini AI ने रिकामा प्रतिसाद दिला. कृपया पुन्हा प्रयत्न करा."))
       }
-      Result.success(parsePlanJson(rawJson, request))
+      val parsed = parsePlanJsonString(rawJson, request)
+      if (parsed.units.isEmpty()) {
+        return Result.failure(IllegalStateException("AI कडून वैध घटक ओळी प्राप्त झाल्या नाहीत. कृपया माहिती तपासून पुन्हा प्रयत्न करा."))
+      }
+      Result.success(parsed)
     } catch (e: TimeoutCancellationException) {
       Log.e(TAG, "AI generation timed out", e)
       Result.failure(IllegalStateException("AI नियोजन तयार करण्यास जास्त वेळ लागला (Timeout). कृपया पुन्हा प्रयत्न करा."))
@@ -226,7 +297,33 @@ object MonthlyPlannerAiService {
       throw e
     } catch (e: Exception) {
       Log.e(TAG, "AI generation failed", e)
-      Result.failure(IllegalStateException(toMarathiAiError(e)))
+      Result.failure(IllegalStateException(toMarathiAiError(e, isRefine = false)))
+    }
+  }
+
+  suspend fun refineSingleUnit(request: UnitRefinementRequest): Result<PlanDraftEntryInput> {
+    return try {
+      val promptContent = buildRefineUnitContent(request)
+      val rawJson = runWithFallback(refinePrimaryModel, refineFallbackModel) { model ->
+        val sb = StringBuilder()
+        model.generateContentStream(promptContent).collect { chunk ->
+          val delta = chunk.text
+          if (!delta.isNullOrEmpty()) sb.append(delta)
+        }
+        sb.toString()
+      }
+      if (rawJson.isBlank()) {
+        return Result.failure(IllegalStateException("Gemini AI ने रिकामा प्रतिसाद दिला. मूळ घटक सुरक्षित आहे."))
+      }
+      parseRefinedUnitJsonString(rawJson, request.existingEntry)
+    } catch (e: TimeoutCancellationException) {
+      Log.e(TAG, "Unit refine timed out", e)
+      Result.failure(IllegalStateException("घटक सुधारण्यास जास्त वेळ लागला (Timeout). मूळ घटक कायम ठेवण्यात आला आहे."))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.e(TAG, "Unit refine failed", e)
+      Result.failure(IllegalStateException(toMarathiAiError(e, isRefine = true)))
     }
   }
 
@@ -239,26 +336,29 @@ object MonthlyPlannerAiService {
 
     val pedagogyFocus = MarathiCurriculumDefaults.pedagogyFocusForGrade(req.standard)
     val promptHeader = buildString {
-      appendLine("खालील तपशीलानुसार महाराष्ट्र शाळेचे अचूक मासिक नियोजन पत्रक (१० स्तंभी तक्ता) आणि गुणवत्ता अहवाल तयार करा:")
+      appendLine("खालील माहितीच्या आधारे महाराष्ट्र शाळेचे अचूक १० स्तंभी मासिक नियोजन पत्रक आणि गुणवत्ता पडताळणी अहवाल तयार करा:")
       appendLine("- शैक्षणिक वर्ष: ${req.academicYear}")
       appendLine("- इयत्ता: ${req.standard}")
-      appendLine("- इयत्ता अध्यापन भर: $pedagogyFocus")
+      appendLine("- अध्यापन भर: $pedagogyFocus")
       appendLine("- महिना: ${req.monthName}")
       appendLine("- नियोजन प्रकार: ${if (req.combinedMode) "संयुक्त विषय (Combined)" else "एकल विषय (Single)"}")
       appendLine("- विषय: ${req.subjects.joinToString(", ")}")
-      appendLine("- शाळा: ${req.schoolName.ifBlank { "न दिलेली" }} | केंद्र: ${req.kendra.ifBlank { "न दिलेले" }} | तालुका: ${req.taluka.ifBlank { "न दिलेला" }} | जिल्हा: ${req.district.ifBlank { "न दिलेला" }}")
+      appendLine("- शाळा: ${req.schoolName} | केंद्र: ${req.kendra} | तालुका: ${req.taluka} | जिल्हा: ${req.district}")
       appendLine("- कामाचे दिवस: ${req.workingDays} | सुट्ट्या/परीक्षा टीप: ${req.workingDaysNotes.ifBlank { "कोणतीही विशेष नोंद नाही" }}")
       appendLine("- वार्षिक नियोजन दिले आहे का: $annualProvided")
       if (req.annualPlanText.isNotBlank()) {
-        appendLine("\n[शिक्षकांनी दिलेले वार्षिक नियोजन मजकूर]:\n${req.annualPlanText.take(15000)}")
+        appendLine("\n[स्रोत १ — शिक्षकांनी दिलेले वार्षिक नियोजन मजकूर]:\n${req.annualPlanText.take(15000)}")
       }
       if (req.textbookText.isNotBlank()) {
-        appendLine("\n[पाठ्यपुस्तक / घटक मजकूर]:\n${req.textbookText.take(15000)}")
+        appendLine("\n[स्रोत २ — पाठ्यपुस्तक / घटक / अनुक्रमणिका मजकूर]:\n${req.textbookText.take(15000)}")
       }
       if (req.teacherInstructions.isNotBlank()) {
-        appendLine("\n[शिक्षक सूचना]:\n${req.teacherInstructions.take(6000)}")
+        appendLine("\n[शिक्षक विशेष सूचना]:\n${req.teacherInstructions.take(6000)}")
       }
-      appendLine("\nकिमान ४ ते ८ व्यावहारिक घटक ओळी तयार करा (संयुक्त विषय मोडमध्ये प्रत्येक निवडलेल्या विषयाचे किमान २ घटक द्या).")
+      if (!annualProvided) {
+        appendLine("\nटीप: शिक्षकांनी वार्षिक नियोजन जोडलेले नाही; त्यामुळे कोणताही अधिकृत पाठ किंवा निष्पत्ती कोड नक्की असल्याचा खोटा दावा करू नका आणि qualityReport मध्ये हे प्रामाणिकपणे कळवा.")
+      }
+      appendLine("\nकिमान ४ ते ८ व्यावहारिक घटक ओळी तयार करा (संयुक्त विषय मोडमध्ये प्रत्येक विषयाचे स्वतंत्र व स्पष्ट लेबल असलेले किमान २ घटक द्या).")
     }
 
     return content {
@@ -284,58 +384,111 @@ object MonthlyPlannerAiService {
     }
   }
 
-  private fun parsePlanJson(
+  private fun buildRefineUnitContent(req: UnitRefinementRequest): Content {
+    val e = req.existingEntry
+    val plan = req.plan
+    val pedagogyFocus = MarathiCurriculumDefaults.pedagogyFocusForGrade(plan.standard)
+    val subject = e.subjectName.ifBlank { plan.effectiveSubjects.firstOrNull().orEmpty() }.ifBlank { plan.subject }
+    val instruction = req.teacherInstruction.trim().ifBlank {
+      "अध्यापन कृती अधिक स्पष्ट, वयानुसार योग्य आणि प्रत्यक्ष वापरण्यायोग्य करा."
+    }
+    return content {
+      text(
+        """
+        खालील मासिक नियोजनातील फक्त एका घटकाची गुणवत्ता सुधारा:
+        - इयत्ता: ${plan.standard} ($pedagogyFocus)
+        - महिना व वर्ष: ${plan.monthName} (${plan.academicYear})
+        - विषय: $subject
+        - शिक्षकांची सुधारणा सूचना: $instruction
+
+        सध्याचा घटक:
+        - subjectName: $subject
+        - lessonUnit: ${e.displayLessonUnit}
+        - content: ${e.displayContent}
+        - learningOutcomes: ${e.learningOutcomes}
+        - microOutcomes: ${e.microOutcomes}
+        - teacherGuidedSession: ${e.teacherGuidedSession.ifBlank { e.teachingMethod }}
+        - groupWorkSession: ${e.groupWorkSession}
+        - individualPractice: ${e.displayIndividualPractice}
+        - materialsAndPrep: ${e.displayMaterials}
+        - assessment: ${e.displayAssessment}
+        - parentActivities: ${e.parentActivities}
+
+        वरील सर्व ११ की अचूक JSON स्वरूपात परत द्या.
+        """.trimIndent()
+      )
+    }
+  }
+
+  internal fun parsePlanJsonString(
     rawJson: String,
     req: PlannerGenerationRequest,
   ): GeneratedMonthlyPlanResult {
-    val root = JSONObject(rawJson)
-    val workingDaysInfo = root.optString("workingDaysInfo").ifBlank {
+    val root = SimpleJsonParser.parseObject(rawJson)
+    val workingDaysInfo = root.str("workingDaysInfo").ifBlank {
       "${req.monthName} महिन्याचे अंदाजे ${req.workingDays} कामाचे दिवस."
     }
-    val summaryNote = root.optString("summaryNote")
+    val summaryNote = root.str("summaryNote")
 
-    val unitsArr = root.optJSONArray("units")
     val units = mutableListOf<PlanDraftEntryInput>()
-    if (unitsArr != null) {
-      for (i in 0 until unitsArr.length()) {
-        val obj = unitsArr.optJSONObject(i) ?: continue
-        val lessonUnit = obj.optString("lessonUnit").trim()
-        if (lessonUnit.isBlank()) continue
-        units.add(
-          PlanDraftEntryInput(
-            subjectName = obj.optString("subjectName").ifBlank { req.subjects.firstOrNull().orEmpty() }.trim(),
-            lessonUnit = lessonUnit,
-            content = obj.optString("content").trim(),
-            learningOutcomes = obj.optString("learningOutcomes").trim(),
-            microOutcomes = obj.optString("microOutcomes").trim(),
-            teacherGuidedSession = obj.optString("teacherGuidedSession").trim(),
-            groupWorkSession = obj.optString("groupWorkSession").trim(),
-            individualPractice = obj.optString("individualPractice").trim(),
-            materialsAndPrep = obj.optString("materialsAndPrep").trim(),
-            assessment = obj.optString("assessment").trim(),
-            parentActivities = obj.optString("parentActivities").trim(),
-            periodsCount = 4,
-            completed = false,
-          )
+    for (rawUnit in root.arr("units")) {
+      @Suppress("UNCHECKED_CAST")
+      val obj = rawUnit as? Map<String, Any?> ?: continue
+      val lessonUnit = obj.str("lessonUnit")
+      if (lessonUnit.isBlank()) continue
+      units.add(
+        PlanDraftEntryInput(
+          subjectName = obj.str("subjectName").ifBlank { req.subjects.firstOrNull().orEmpty() },
+          lessonUnit = lessonUnit,
+          content = obj.str("content"),
+          learningOutcomes = obj.str("learningOutcomes"),
+          microOutcomes = obj.str("microOutcomes"),
+          teacherGuidedSession = obj.str("teacherGuidedSession"),
+          groupWorkSession = obj.str("groupWorkSession"),
+          individualPractice = obj.str("individualPractice"),
+          materialsAndPrep = obj.str("materialsAndPrep"),
+          assessment = obj.str("assessment"),
+          parentActivities = obj.str("parentActivities"),
+          periodsCount = 4,
+          completed = false,
         )
-      }
+      )
     }
 
-    val qrObj = root.optJSONObject("qualityReport")
-    fun jsonStrList(key: String): List<String> {
-      val arr = qrObj?.optJSONArray(key) ?: return emptyList()
-      return (0 until arr.length()).mapNotNull { idx ->
-        arr.optString(idx)?.trim()?.takeIf { it.isNotBlank() }
-      }
+    val actuallyAnnualProvided = req.annualPlanText.isNotBlank() ||
+      req.uploadedFiles.any { it.role == ReferenceFileRole.ANNUAL_PLAN }
+
+    val qrObj = root.obj("qualityReport")
+    fun strList(key: String): List<String> =
+      qrObj?.arr(key)?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotBlank() } }.orEmpty()
+
+    val checklistItems = parseChecklistItems(
+      rawList = qrObj?.arr("verificationChecklist").orEmpty(),
+      actuallyAnnualProvided = actuallyAnnualProvided,
+    )
+
+    val aiAnnualFlag = qrObj?.bool("annualPlanProvided", false) ?: false
+    val effectiveAnnualFlag = actuallyAnnualProvided && aiAnnualFlag
+    val annualStatus = qrObj?.str("annualPlanStatus").orEmpty().ifBlank {
+      if (actuallyAnnualProvided) "शिक्षकांनी दिलेले वार्षिक नियोजन संदर्भ म्हणून वापरले आहे."
+      else "वार्षिक नियोजन दिलेले नसल्यामुळे बालभारती सामान्य अभ्यासक्रमानुसार मसुदा तयार केला आहे."
+    }
+    val missingNotices = strList("missingInfoNotices").toMutableList()
+    if (!actuallyAnnualProvided && missingNotices.none { it.contains("वार्षिक") }) {
+      missingNotices.add(0, "अधिकृत वार्षिक नियोजन अपलोड केलेले नव्हते; कृपया पाठ क्रमांक आणि अध्ययन निष्पत्ती शाळेच्या वार्षिक नियोजनाशी तपासा.")
     }
 
     val qualityReport = QualityReportInput(
-      annualPlanProvided = qrObj?.optBoolean("annualPlanProvided", false) ?: false,
-      annualPlanStatus = qrObj?.optString("annualPlanStatus").orEmpty(),
-      sourcePriorityUsed = jsonStrList("sourcePriorityUsed"),
-      discrepancies = jsonStrList("discrepancies"),
-      missingInfoNotices = jsonStrList("missingInfoNotices"),
-      verificationChecklist = jsonStrList("verificationChecklist"),
+      annualPlanProvided = effectiveAnnualFlag,
+      annualPlanStatus = annualStatus,
+      sourcePriorityUsed = strList("sourcePriorityUsed"),
+      discrepancies = strList("discrepancies"),
+      missingInfoNotices = missingNotices,
+      verificationChecklist = checklistItems.map { item ->
+        val mark = if (item.passed) "✓" else "•"
+        if (item.note.isNotBlank()) "$mark ${item.criterion} (${item.note})" else "$mark ${item.criterion}"
+      },
+      verificationChecklistItems = checklistItems,
     )
 
     return GeneratedMonthlyPlanResult(
@@ -344,6 +497,108 @@ object MonthlyPlannerAiService {
       units = units,
       qualityReport = qualityReport,
     )
+  }
+
+  internal fun parseChecklistItems(
+    rawList: List<Any?>,
+    actuallyAnnualProvided: Boolean,
+  ): List<VerificationCheckItem> {
+    return rawList.mapNotNull { elem ->
+      when (elem) {
+        is Map<*, *> -> {
+          @Suppress("UNCHECKED_CAST")
+          val obj = elem as Map<String, Any?>
+          val criterion = obj.str("criterion")
+          if (criterion.isBlank()) null
+          else {
+            val rawPassed = obj.bool("passed", false)
+            val rawNote = obj.str("note")
+            val mentionsAnnual = criterion.contains("वार्षिक") || criterion.contains("annual", true)
+            val safePassed = if (!actuallyAnnualProvided && mentionsAnnual) false else rawPassed
+            val safeNote = if (!actuallyAnnualProvided && mentionsAnnual && rawPassed) {
+              rawNote.ifBlank { "वार्षिक नियोजन अपलोड केलेले नव्हते; कृपया प्रत्यक्ष तपासून घ्या." }
+            } else {
+              rawNote
+            }
+            VerificationCheckItem(
+              criterion = criterion,
+              passed = safePassed,
+              note = safeNote,
+            )
+          }
+        }
+        is String -> {
+          val text = elem.trim()
+          if (text.isBlank()) null
+          else VerificationCheckItem(
+            criterion = text,
+            passed = false,
+            note = "शिक्षकांनी मूळ संदर्भाशी पडताळून पहावे.",
+          )
+        }
+        else -> null
+      }
+    }
+  }
+
+  internal fun parseRefinedUnitJsonString(
+    rawJson: String,
+    existingEntry: PlanEntry,
+  ): Result<PlanDraftEntryInput> {
+    return try {
+      val obj = SimpleJsonParser.parseObject(rawJson)
+      val lessonUnit = obj.str("lessonUnit")
+      val content = obj.str("content")
+      val learningOutcomes = obj.str("learningOutcomes")
+      val microOutcomes = obj.str("microOutcomes")
+      val teacherGuided = obj.str("teacherGuidedSession")
+      val groupWork = obj.str("groupWorkSession")
+      val individualPractice = obj.str("individualPractice")
+      val materialsAndPrep = obj.str("materialsAndPrep")
+      val assessment = obj.str("assessment")
+      val parentActivities = obj.str("parentActivities")
+
+      val requiredFields = listOf(
+        lessonUnit,
+        content,
+        learningOutcomes,
+        microOutcomes,
+        teacherGuided,
+        groupWork,
+        individualPractice,
+        materialsAndPrep,
+        assessment,
+        parentActivities,
+      )
+      if (requiredFields.any { it.isBlank() }) {
+        return Result.failure(
+          IllegalStateException("AI कडून आलेला सुधारित घटक अपूर्ण होता (सर्व १० रकाने पूर्ण नाहीत). मूळ घटक सुरक्षित आहे.")
+        )
+      }
+
+      val subject = obj.str("subjectName").ifBlank { existingEntry.subjectName }
+      Result.success(
+        PlanDraftEntryInput(
+          subjectName = subject,
+          lessonUnit = lessonUnit,
+          content = content,
+          learningOutcomes = learningOutcomes,
+          microOutcomes = microOutcomes,
+          teacherGuidedSession = teacherGuided,
+          groupWorkSession = groupWork,
+          individualPractice = individualPractice,
+          materialsAndPrep = materialsAndPrep,
+          assessment = assessment,
+          parentActivities = parentActivities,
+          periodsCount = existingEntry.periodsCount.toInt(),
+          completed = existingEntry.completed,
+        )
+      )
+    } catch (e: Exception) {
+      Result.failure(
+        IllegalStateException("सुधारित घटक माहिती वाचताना त्रुटी आली. मूळ घटक कायम ठेवला आहे.")
+      )
+    }
   }
 
   private suspend fun <T> runWithFallback(
@@ -376,16 +631,17 @@ object MonthlyPlannerAiService {
     return false
   }
 
-  private fun toMarathiAiError(e: Exception): String {
+  private fun toMarathiAiError(e: Exception, isRefine: Boolean): String {
     val msg = e.message.orEmpty().lowercase()
+    val suffix = if (isRefine) " मूळ घटक सुरक्षित आहे." else ""
     return when {
       "app check" in msg || "403" in msg ->
-        "Firebase App Check पडताळणी अयशस्वी झाली (403). कृपया नवीन अ‍ॅप बिल्ड वापरा किंवा इंटरनेट तपासा."
+        "Firebase App Check पडताळणी अयशस्वी झाली (403). कृपया नवीन अ‍ॅप बिल्ड वापरा किंवा इंटरनेट तपासा.$suffix"
       "quota" in msg || "429" in msg || "rate limit" in msg ->
-        "AI सेवेची तात्पुरती मर्यादा पूर्ण झाली आहे (429). कृपया काही सेकंदांनंतर पुन्हा प्रयत्न करा."
+        "AI सेवेची तात्पुरती मर्यादा पूर्ण झाली आहे (429). कृपया काही सेकंदांनंतर पुन्हा प्रयत्न करा.$suffix"
       "network" in msg || "unable to resolve host" in msg || "timeout" in msg ->
-        "इंटरनेट संपर्क नसल्यामुळे AI नियोजन तयार होऊ शकले नाही. कृपया नेटवर्क तपासा."
-      else -> "AI नियोजन तयार करताना त्रुटी आली: ${e.localizedMessage ?: "कृपया पुन्हा प्रयत्न करा."}"
+        "इंटरनेट संपर्क नसल्यामुळे AI प्रक्रिया पूर्ण होऊ शकली नाही. कृपया नेटवर्क तपासा.$suffix"
+      else -> "AI प्रक्रिया करताना त्रुटी आली: ${e.localizedMessage ?: "कृपया पुन्हा प्रयत्न करा."}$suffix"
     }
   }
 }

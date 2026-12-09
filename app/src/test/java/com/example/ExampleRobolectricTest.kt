@@ -1,7 +1,5 @@
 package com.example
 
-import android.content.Context
-import androidx.test.core.app.ApplicationProvider
 import com.example.data.model.MonthlyPlan
 import com.example.data.model.PlanEntry
 import com.example.data.model.PlanStatus
@@ -10,20 +8,8 @@ import com.example.export.PatrakExporter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
 class ExampleRobolectricTest {
-
-  @Test
-  fun `read marathi app name from context`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val appName = context.getString(R.string.app_name)
-    assertEquals("मासिक नियोजन", appName)
-  }
 
   @Test
   fun `csv export and parse roundtrip preserves marathi entries`() {

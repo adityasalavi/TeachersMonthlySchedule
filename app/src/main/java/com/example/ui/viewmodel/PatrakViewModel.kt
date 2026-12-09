@@ -7,15 +7,23 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.MonthlyPlannerAiService
 import com.example.ai.PlannerGenerationRequest
+import com.example.ai.UnitRefinementRequest
 import com.example.data.firebase.PatrakRepository
 import com.example.data.firebase.PlanDraftEntryInput
 import com.example.data.firebase.QualityReportInput
+import com.example.data.firebase.ReferenceStorageRepository
 import com.example.data.firebase.toMarathiFirestoreError
+import com.example.data.model.ALL_SUBJECTS_FILTER
 import com.example.data.model.AnnualReference
 import com.example.data.model.ExportFileFormat
 import com.example.data.model.GeneratedFileRecord
 import com.example.data.model.MonthlyPlan
+import com.example.data.model.PatrakFilterHelper
 import com.example.data.model.PlanEntry
+import com.example.data.model.PlannerValidator
+import com.example.data.model.ReferenceFileMetadata
+import com.example.data.model.ReferenceFileRole
+import com.example.data.model.UploadedRefFile
 import com.example.data.model.UserProfile
 import com.example.export.FileImportParser
 import com.example.export.PatrakExporter
@@ -43,6 +51,7 @@ sealed interface UiState<out T> {
 @OptIn(ExperimentalCoroutinesApi::class)
 class PatrakViewModel(
   private val repository: PatrakRepository,
+  private val storageRepository: ReferenceStorageRepository,
   private val currentUserId: String,
 ) : ViewModel() {
 
@@ -57,6 +66,12 @@ class PatrakViewModel(
 
   private val _aiGenerationError = MutableStateFlow<String?>(null)
   val aiGenerationError: StateFlow<String?> = _aiGenerationError.asStateFlow()
+
+  private val _refiningEntryId = MutableStateFlow<String?>(null)
+  val refiningEntryId: StateFlow<String?> = _refiningEntryId.asStateFlow()
+
+  private val _unitRefineError = MutableStateFlow<String?>(null)
+  val unitRefineError: StateFlow<String?> = _unitRefineError.asStateFlow()
 
   private val _pendingLoadedReference = MutableStateFlow<AnnualReference?>(null)
   val pendingLoadedReference: StateFlow<AnnualReference?> = _pendingLoadedReference.asStateFlow()
@@ -83,6 +98,12 @@ class PatrakViewModel(
     repository.observeGeneratedFiles(currentUserId)
       .map<List<GeneratedFileRecord>, UiState<List<GeneratedFileRecord>>> { UiState.Success(it) }
       .catch { emit(UiState.Error(unwrapFirestoreError(it, "generated_files"))) }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
+
+  val referenceFilesState: StateFlow<UiState<List<ReferenceFileMetadata>>> =
+    storageRepository.observeReferenceFiles(currentUserId)
+      .map<List<ReferenceFileMetadata>, UiState<List<ReferenceFileMetadata>>> { UiState.Success(it) }
+      .catch { emit(UiState.Error(unwrapFirestoreError(it, "reference_files"))) }
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), UiState.Loading)
 
   val activeEntriesState: StateFlow<UiState<List<PlanEntry>>> =
@@ -120,6 +141,10 @@ class PatrakViewModel(
 
   fun clearAiError() {
     _aiGenerationError.value = null
+  }
+
+  fun clearUnitRefineError() {
+    _unitRefineError.value = null
   }
 
   fun loadAnnualReferenceIntoPlanner(ref: AnnualReference) {
@@ -170,11 +195,30 @@ class PatrakViewModel(
   fun generatePlanWithAi(
     context: Context,
     monthIndex: Int,
+    workingDaysRaw: String,
     request: PlannerGenerationRequest,
     isOnline: Boolean,
     onPlanReady: () -> Unit,
   ) {
     _aiGenerationError.value = null
+    val validation = PlannerValidator.validateForAiGeneration(
+      academicYear = request.academicYear,
+      standard = request.standard,
+      monthName = request.monthName,
+      subjects = request.subjects,
+      combinedMode = request.combinedMode,
+      schoolName = request.schoolName,
+      kendra = request.kendra,
+      taluka = request.taluka,
+      district = request.district,
+      workingDaysRaw = workingDaysRaw,
+    )
+    if (!validation.isValid) {
+      val msg = validation.summaryError ?: "कृपया सर्व आवश्यक माहिती भरा."
+      _aiGenerationError.value = msg
+      _actionMessage.value = msg
+      return
+    }
     if (!isOnline) {
       val offlineMsg = "इंटरनेट संपर्क नाही. Gemini AI द्वारे मासिक नियोजन तयार करण्यासाठी इंटरनेट आवश्यक आहे."
       _aiGenerationError.value = offlineMsg
@@ -237,6 +281,62 @@ class PatrakViewModel(
     }
   }
 
+  fun refineUnitWithAi(
+    plan: MonthlyPlan,
+    entry: PlanEntry,
+    existingEntries: List<PlanEntry>,
+    instruction: String,
+    isOnline: Boolean,
+    onSuccess: () -> Unit,
+  ) {
+    _unitRefineError.value = null
+    if (!isOnline) {
+      val msg = "इंटरनेट संपर्क नाही. घटक सुधारण्यासाठी इंटरनेट आवश्यक आहे. मूळ घटक सुरक्षित आहे."
+      _unitRefineError.value = msg
+      _actionMessage.value = msg
+      return
+    }
+    viewModelScope.launch {
+      _refiningEntryId.value = entry.id
+      val result = MonthlyPlannerAiService.refineSingleUnit(
+        UnitRefinementRequest(
+          plan = plan,
+          existingEntry = entry,
+          teacherInstruction = instruction,
+        )
+      )
+      result.fold(
+        onSuccess = { refinedInput ->
+          val saveRes = repository.savePlanEntry(
+            userId = currentUserId,
+            planId = plan.id,
+            entryId = entry.id,
+            input = refinedInput,
+            existingEntries = existingEntries,
+          )
+          _refiningEntryId.value = null
+          saveRes.fold(
+            onSuccess = {
+              _actionMessage.value = "'${refinedInput.lessonUnit}' हा घटक AI द्वारे यशस्वीरित्या सुधारला!"
+              onSuccess()
+            },
+            onFailure = { err ->
+              val msg = toMarathiFirestoreError(err)
+              _unitRefineError.value = msg
+              _actionMessage.value = msg
+            },
+          )
+        },
+        onFailure = { err ->
+          _refiningEntryId.value = null
+          val msg = err.localizedMessage ?: "घटक सुधारताना त्रुटी आली. मूळ घटक सुरक्षित आहे."
+          _unitRefineError.value = msg
+          _actionMessage.value = msg
+        },
+      )
+    }
+  }
+
   fun createManualPlan(
     monthIndex: Int,
     monthName: String,
@@ -254,7 +354,8 @@ class PatrakViewModel(
   ) {
     viewModelScope.launch {
       _isBusy.value = true
-      val starterEntries = subjects.ifEmpty { listOf("मराठी") }.map { subj ->
+      val cleanSubjects = subjects.ifEmpty { listOf("मराठी") }
+      val starterEntries = cleanSubjects.map { subj ->
         PlanDraftEntryInput(
           subjectName = subj,
           lessonUnit = "घटक १ - $subj",
@@ -269,21 +370,22 @@ class PatrakViewModel(
           parentActivities = "",
         )
       }
+      val safeDays = workingDays.coerceIn(0, 31)
       val res = repository.createPlanWithEntries(
         userId = currentUserId,
-        title = "$monthName $academicYear - $standard (${subjects.joinToString(", ")})",
+        title = "$monthName $academicYear - $standard (${cleanSubjects.joinToString(", ")})",
         monthIndex = monthIndex,
         monthName = monthName,
         academicYear = academicYear,
         standard = standard,
-        subjectsList = subjects,
+        subjectsList = cleanSubjects,
         combinedMode = combinedMode,
         schoolName = schoolName,
         kendra = kendra,
         taluka = taluka,
         district = district,
-        workingDays = workingDays,
-        workingDaysInfo = "$monthName महिन्याचे $workingDays कामाचे दिवस.",
+        workingDays = safeDays,
+        workingDaysInfo = "$monthName महिन्याचे $safeDays कामाचे दिवस.",
         summaryNote = "शिक्षकांनी स्वतः तयार केलेले नियोजन.",
         notes = notes,
         qualityReport = QualityReportInput(
@@ -379,6 +481,23 @@ class PatrakViewModel(
     }
   }
 
+  fun toggleEntryCompleted(
+    planId: String,
+    entryId: String,
+    completed: Boolean,
+    existingEntries: List<PlanEntry>,
+  ) {
+    viewModelScope.launch {
+      val res = repository.toggleEntryCompleted(currentUserId, planId, entryId, completed, existingEntries)
+      res.fold(
+        onSuccess = {
+          _actionMessage.value = if (completed) "घटक पूर्ण म्हणून नोंदवला." else "घटक प्रगतीपथावर म्हणून नोंदवला."
+        },
+        onFailure = { _actionMessage.value = toMarathiFirestoreError(it) },
+      )
+    }
+  }
+
   fun saveEntry(
     planId: String,
     entryId: String?,
@@ -460,7 +579,11 @@ class PatrakViewModel(
       _isBusy.value = false
       res.fold(
         onSuccess = {
-          _actionMessage.value = "वार्षिक संदर्भ क्लाउडवर जतन झाला."
+          _actionMessage.value = if (refId.isNullOrBlank()) {
+            "नवीन वार्षिक संदर्भ क्लाउडवर जतन झाला."
+          } else {
+            "वार्षिक संदर्भ अद्ययावत झाला."
+          }
           onDone()
         },
         onFailure = { _actionMessage.value = toMarathiFirestoreError(it) },
@@ -478,38 +601,145 @@ class PatrakViewModel(
     }
   }
 
+  fun uploadLocalRefFileToCloud(
+    context: Context,
+    file: UploadedRefFile,
+    onUpdatedPath: (String) -> Unit,
+  ) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val res = storageRepository.uploadReferenceFile(
+        context = context,
+        userId = currentUserId,
+        uri = file.uri,
+        role = file.role,
+        explicitFileName = file.fileName,
+        explicitMimeType = file.mimeType,
+      )
+      _isBusy.value = false
+      res.fold(
+        onSuccess = { meta ->
+          _actionMessage.value = "'${meta.fileName}' फाइल सुरक्षितपणे क्लाउड स्टोरेजवर जतन झाली."
+          onUpdatedPath(meta.storagePath)
+        },
+        onFailure = { err ->
+          _actionMessage.value = err.localizedMessage ?: "क्लाउडवर अपलोड करताना त्रुटी आली."
+        },
+      )
+    }
+  }
+
+  fun uploadUriToReferenceStorage(
+    context: Context,
+    uri: Uri,
+    role: ReferenceFileRole,
+  ) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val res = storageRepository.uploadReferenceFile(
+        context = context,
+        userId = currentUserId,
+        uri = uri,
+        role = role,
+      )
+      _isBusy.value = false
+      res.fold(
+        onSuccess = { meta ->
+          _actionMessage.value = "'${meta.fileName}' दस्तऐवज क्लाउडवर जतन झाला."
+        },
+        onFailure = { err ->
+          _actionMessage.value = err.localizedMessage ?: "फाइल अपलोड करताना त्रुटी आली."
+        },
+      )
+    }
+  }
+
+  fun attachCloudRefToPlanner(
+    context: Context,
+    fileMeta: ReferenceFileMetadata,
+    onReady: (UploadedRefFile) -> Unit,
+  ) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val res = storageRepository.downloadReferenceToCacheUri(context, currentUserId, fileMeta)
+      _isBusy.value = false
+      res.fold(
+        onSuccess = { cachedUri ->
+          onReady(
+            UploadedRefFile(
+              id = fileMeta.id,
+              uri = cachedUri,
+              fileName = fileMeta.fileName,
+              mimeType = fileMeta.mimeType,
+              sizeBytes = fileMeta.sizeBytes,
+              role = fileMeta.roleEnum,
+              cloudStoragePath = fileMeta.storagePath,
+            )
+          )
+          _actionMessage.value = "'${fileMeta.fileName}' दस्तऐवज नियोजनासाठी जोडला."
+        },
+        onFailure = { err ->
+          _actionMessage.value = err.localizedMessage ?: "क्लाउड दस्तऐवज डाउनलोड करताना त्रुटी आली."
+        },
+      )
+    }
+  }
+
+  fun deleteCloudReferenceFile(fileMeta: ReferenceFileMetadata) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val res = storageRepository.deleteReferenceFile(currentUserId, fileMeta)
+      _isBusy.value = false
+      res.fold(
+        onSuccess = { _actionMessage.value = "संदर्भ दस्तऐवज क्लाउडवरून हटवला." },
+        onFailure = { err -> _actionMessage.value = err.localizedMessage ?: "फाइल हटवताना त्रुटी आली." },
+      )
+    }
+  }
+
   fun exportAndSyncPatrak(
     context: Context,
     plan: MonthlyPlan,
     entries: List<PlanEntry>,
     profile: UserProfile?,
     format: ExportFileFormat,
+    selectedSubjectFilter: String = ALL_SUBJECTS_FILTER,
   ) {
+    val exportPlan = PatrakFilterHelper.effectiveExportPlan(plan, selectedSubjectFilter)
+    val exportEntries = PatrakFilterHelper.filterEntriesBySubject(
+      entries = entries,
+      selectedSubjectFilter = selectedSubjectFilter,
+      fallbackSubject = plan.effectiveSubjects.firstOrNull().orEmpty(),
+    )
+    if (exportEntries.isEmpty()) {
+      _actionMessage.value = "निवडलेल्या विषयासाठी निर्यात करण्याकरिता कोणतेही घटक उपलब्ध नाहीत."
+      return
+    }
     viewModelScope.launch {
       _isBusy.value = true
       try {
-        val csvContent = PatrakExporter.buildCsvContent(plan, entries, profile)
+        val csvContent = PatrakExporter.buildCsvContent(exportPlan, exportEntries, profile)
         val file = when (format) {
-          ExportFileFormat.PDF -> PatrakExporter.exportPdfFile(context, plan, entries, profile)
+          ExportFileFormat.PDF -> PatrakExporter.exportPdfFile(context, exportPlan, exportEntries, profile)
           ExportFileFormat.CSV -> PatrakExporter.exportCsvFile(
             context,
-            "${plan.monthName}_${plan.academicYear}_${plan.standard}_${plan.subject}",
+            "${exportPlan.monthName}_${exportPlan.academicYear}_${exportPlan.standard}_${exportPlan.subject}",
             csvContent,
           )
-          ExportFileFormat.DOC -> PatrakExporter.exportWordDocFile(context, plan, entries, profile)
+          ExportFileFormat.DOC -> PatrakExporter.exportWordDocFile(context, exportPlan, exportEntries, profile)
         }
         val record = GeneratedFileRecord(
           userId = currentUserId,
-          planId = plan.id,
+          planId = exportPlan.id,
           title = file.name,
           fileFormat = format.name,
-          monthName = plan.monthName,
-          academicYear = plan.academicYear,
-          standard = plan.standard,
-          subject = plan.subject,
-          schoolName = plan.schoolName.ifBlank { profile?.schoolName.orEmpty() },
+          monthName = exportPlan.monthName,
+          academicYear = exportPlan.academicYear,
+          standard = exportPlan.standard,
+          subject = exportPlan.subject,
+          schoolName = exportPlan.schoolName.ifBlank { profile?.schoolName.orEmpty() },
           teacherName = profile?.fullName.orEmpty(),
-          rowCount = entries.size.toLong(),
+          rowCount = exportEntries.size.toLong(),
           csvContent = csvContent,
         )
         repository.saveGeneratedFile(currentUserId, record)
@@ -536,9 +766,21 @@ class PatrakViewModel(
     plan: MonthlyPlan,
     entries: List<PlanEntry>,
     profile: UserProfile?,
+    selectedSubjectFilter: String = ALL_SUBJECTS_FILTER,
   ) {
-    PatrakExporter.copyPlanTextToClipboard(context, plan, entries, profile)
-    _actionMessage.value = "संपूर्ण नियोजन मजकूर क्लिपबोर्डवर कॉपी झाला."
+    val exportPlan = PatrakFilterHelper.effectiveExportPlan(plan, selectedSubjectFilter)
+    val exportEntries = PatrakFilterHelper.filterEntriesBySubject(
+      entries = entries,
+      selectedSubjectFilter = selectedSubjectFilter,
+      fallbackSubject = plan.effectiveSubjects.firstOrNull().orEmpty(),
+    )
+    if (exportEntries.isEmpty()) {
+      _actionMessage.value = "निवडलेल्या विषयासाठी कॉपी करण्याकरिता कोणतेही घटक नाहीत."
+      return
+    }
+    PatrakExporter.copyPlanTextToClipboard(context, exportPlan, exportEntries, profile)
+    val scopeNote = if (selectedSubjectFilter != ALL_SUBJECTS_FILTER) " ($selectedSubjectFilter)" else ""
+    _actionMessage.value = "नियोजन मजकूर$scopeNote क्लिपबोर्डवर कॉपी झाला."
   }
 
   fun reExportCloudFile(context: Context, record: GeneratedFileRecord) {

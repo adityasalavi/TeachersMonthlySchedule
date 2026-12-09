@@ -30,10 +30,16 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.BuildConfig
+import com.example.data.firebase.copyDebugTokenToClipboard
+import com.example.data.firebase.resolveOrGenerateDebugToken
+import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -113,6 +119,7 @@ fun PlannerFormScreen(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val profile = (profileState as? UiState.Success)?.data
   val annualRefs = (annualRefsState as? UiState.Success)?.data.orEmpty()
   val cloudRefFiles = (referenceFilesState as? UiState.Success)?.data.orEmpty()
@@ -555,24 +562,54 @@ fun PlannerFormScreen(
 
       if (!aiError.isNullOrBlank()) {
         item {
+          val showDebugTokenAction = BuildConfig.DEBUG &&
+            (aiError.contains("403") || aiError.contains("App Check", ignoreCase = true))
           Surface(
             color = MaterialTheme.colorScheme.errorContainer,
             shape = MaterialTheme.shapes.medium,
             modifier = Modifier.fillMaxWidth().testTag("planner_ai_error_banner"),
           ) {
-            Row(
+            Column(
               modifier = Modifier.padding(12.dp),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Text(
-                text = aiError,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.weight(1f),
-              )
-              IconButton(onClick = onClearAiError) {
-                Icon(Icons.Rounded.Close, contentDescription = "बंद करा", tint = MaterialTheme.colorScheme.error)
+              Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text(
+                  text = aiError,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onClearAiError) {
+                  Icon(Icons.Rounded.Close, contentDescription = "बंद करा", tint = MaterialTheme.colorScheme.error)
+                }
+              }
+              if (showDebugTokenAction) {
+                OutlinedButton(
+                  onClick = {
+                    scope.launch {
+                      val token = resolveOrGenerateDebugToken(context)
+                      if (!token.isNullOrBlank()) {
+                        copyDebugTokenToClipboard(context, token)
+                        val preview = if (token.length > 12) "${token.take(8)}...${token.takeLast(4)}" else token
+                        onShowMessage("डिव्हाइस Debug Token कॉपी झाला ($preview). Firebase Console -> App Check मध्ये नोंदवा.")
+                      } else {
+                        onShowMessage("Debug Token मिळू शकला नाही; कृपया प्रोफाइल -> AI व App Check निदान तपासा.")
+                      }
+                    }
+                  },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("copy_appcheck_debug_token_button"),
+                ) {
+                  Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("डिव्हाइस Debug Token कॉपी करा")
+                }
               }
             }
           }

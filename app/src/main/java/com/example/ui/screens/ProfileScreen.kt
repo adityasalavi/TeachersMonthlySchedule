@@ -23,11 +23,13 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,15 +49,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.data.firebase.copyDebugTokenToClipboard
+import com.example.data.firebase.getAppCheckDiagnosticSummary
+import com.example.data.firebase.readStoredDebugToken
+import com.example.data.firebase.resolveOrGenerateDebugToken
+import com.example.data.firebase.saveManualDebugToken
 import com.example.data.model.MarathiCurriculumDefaults
 import com.example.data.model.UserProfile
 import com.example.ui.viewmodel.UiState
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -78,7 +89,12 @@ fun ProfileScreen(
   onSignOut: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val loadedProfile = (profileState as? UiState.Success)?.data
+  var diagSummary by remember { mutableStateOf(getAppCheckDiagnosticSummary(context)) }
+  var manualTokenInput by remember { mutableStateOf("") }
+  var diagFeedback by remember { mutableStateOf<String?>(null) }
   var fullName by remember(loadedProfile) {
     mutableStateOf(loadedProfile?.fullName?.ifBlank { authDisplayName } ?: authDisplayName)
   }
@@ -412,6 +428,101 @@ fun ProfileScreen(
               text = "तुमची सर्व मासिक नियोजन पत्रके, आठवडावार नोंदी आणि तयार केलेल्या PDF/CSV फाइल्स सुरक्षित Firebase Firestore क्लाउडवर जतन केल्या जातात. याच खात्याने वेब अ‍ॅपवरून लॉगिन केल्यास तुमच्या सर्व फाइल्स त्वरित उपलब्ध होतील.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+          }
+        }
+      }
+
+      // AI & App Check Diagnostics Card
+      Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth().testTag("profile_appcheck_diag_card"),
+      ) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(Icons.Rounded.Security, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Text(
+              text = "AI व Firebase App Check निदान",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary,
+            )
+          }
+          Text(
+            text = diagSummary,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (BuildConfig.DEBUG) {
+            OutlinedButton(
+              onClick = {
+                scope.launch {
+                  val token = resolveOrGenerateDebugToken(context)
+                  diagSummary = getAppCheckDiagnosticSummary(context)
+                  if (!token.isNullOrBlank()) {
+                    copyDebugTokenToClipboard(context, token)
+                    diagFeedback = "डिव्हाइस Debug Token क्लिपबोर्डवर कॉपी झाला. Firebase Console -> App Check -> Apps -> Manage debug tokens मध्ये पेस्ट करा."
+                  } else {
+                    diagFeedback = "अद्याप स्थानिक Debug Token तयार झालेला नाही. एकदा AI निर्मिती बटण दाबून पुन्हा प्रयत्न करा."
+                  }
+                }
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("profile_copy_debug_token_button"),
+            ) {
+              Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("डिव्हाइस Debug Token कॉपी करा")
+            }
+
+            OutlinedTextField(
+              value = manualTokenInput,
+              onValueChange = { if (it.length <= 128) manualTokenInput = it },
+              label = { Text("किंवा नोंदणीकृत Debug Token पेस्ट करा (ऐच्छिक)") },
+              placeholder = { Text(readStoredDebugToken(context)?.let { "सद्य: ${it.take(8)}..." } ?: "UUID Token") },
+              singleLine = true,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("profile_manual_debug_token_input"),
+            )
+            OutlinedButton(
+              onClick = {
+                saveManualDebugToken(context, manualTokenInput).fold(
+                  onSuccess = {
+                    manualTokenInput = ""
+                    diagSummary = getAppCheckDiagnosticSummary(context)
+                    diagFeedback = "नवीन Debug Token जतन झाला. आता AI नियोजन निर्मिती पुन्हा तपासा."
+                  },
+                  onFailure = { err ->
+                    diagFeedback = err.localizedMessage ?: "Token जतन करता आला नाही."
+                  },
+                )
+              },
+              enabled = manualTokenInput.isNotBlank(),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("profile_save_debug_token_button"),
+            ) {
+              Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Debug Token जतन करा")
+            }
+          }
+          if (!diagFeedback.isNullOrBlank()) {
+            Text(
+              text = diagFeedback.orEmpty(),
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
             )
           }
         }

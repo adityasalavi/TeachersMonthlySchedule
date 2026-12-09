@@ -279,4 +279,23 @@ class PlannerParityUnitTest {
     assertEquals(1, richPlan.resolvedChecklistItems.size)
     assertTrue(richPlan.resolvedChecklistItems[0].passed)
   }
+
+  @Test
+  fun `ai error mapper distinguishes disabled firebase ai logic api from app check 403`() {
+    val apiDisabledErr = IllegalStateException(
+      "403 PERMISSION_DENIED: Firebase AI Logic API has not been used in project 83549917956 or firebasevertexai.googleapis.com is disabled."
+    )
+    val apiMsg = MonthlyPlannerAiService.toMarathiAiError(apiDisabledErr, isRefine = false, isDebugBuild = true)
+    assertTrue(apiMsg.contains("Firebase AI Logic API"))
+    assertFalse(apiMsg.contains("Firebase App Check पडताळणी"))
+
+    val appCheckErr = IllegalStateException("App Check token failed attestation (403 Forbidden)")
+    val debugAppCheckMsg = MonthlyPlannerAiService.toMarathiAiError(appCheckErr, isRefine = false, isDebugBuild = true)
+    assertTrue(debugAppCheckMsg.contains("App Check"))
+    assertTrue(debugAppCheckMsg.contains("Debug Token"))
+
+    val releaseAppCheckMsg = MonthlyPlannerAiService.toMarathiAiError(appCheckErr, isRefine = true, isDebugBuild = false)
+    assertTrue(releaseAppCheckMsg.contains("reCAPTCHA"))
+    assertTrue(releaseAppCheckMsg.contains("मूळ घटक सुरक्षित आहे"))
+  }
 }

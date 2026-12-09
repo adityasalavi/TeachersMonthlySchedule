@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import com.example.BuildConfig
 import com.example.data.firebase.PlanDraftEntryInput
 import com.example.data.firebase.QualityReportInput
 import com.example.data.model.MAX_REFERENCE_FILE_BYTES
@@ -365,7 +366,12 @@ object MonthlyPlannerAiService {
       text(promptHeader)
       req.uploadedFiles.forEach { file ->
         val resolver = context.contentResolver
-        val bytes = resolver.openInputStream(file.uri)?.use { it.readBytes() } ?: byteArrayOf()
+        val bytes = try {
+          resolver.openInputStream(file.uri)?.use { it.readBytes() } ?: byteArrayOf()
+        } catch (e: Exception) {
+          Log.w(TAG, "Could not read attached file ${file.fileName}: ${e.message}")
+          byteArrayOf()
+        }
         if (bytes.isEmpty() || bytes.size > MAX_FILE_BYTES) return@forEach
 
         val isBinaryDoc = file.mimeType == "application/pdf" ||
@@ -374,10 +380,12 @@ object MonthlyPlannerAiService {
 
         if (isBinaryDoc) {
           val effectiveMime = if (file.fileName.endsWith(".pdf", true)) "application/pdf" else file.mimeType
+          Log.d(TAG, "Attaching binary document ${file.fileName} ($effectiveMime, ${bytes.size} bytes)")
           text("\n--- अपलोड दस्तऐवज [${file.role.promptHint}]: ${file.fileName} ---")
           inlineData(bytes, effectiveMime)
         } else {
           val textBody = bytes.toString(Charsets.UTF_8).trimStart('\uFEFF').take(25_000)
+          Log.d(TAG, "Attaching text document ${file.fileName} (${textBody.length} chars)")
           text("\n--- अपलोड फाइल [${file.role.promptHint}]: ${file.fileName} ---\n$textBody")
         }
       }
@@ -631,17 +639,52 @@ object MonthlyPlannerAiService {
     return false
   }
 
-  private fun toMarathiAiError(e: Exception, isRefine: Boolean): String {
-    val msg = e.message.orEmpty().lowercase()
-    val suffix = if (isRefine) " मूळ घटक सुरक्षित आहे." else ""
+  internal fun toMarathiAiError(
+    e: Exception,
+    isRefine: Boolean,
+    isDebugBuild: Boolean = BuildConfig.DEBUG,
+  ): String {
+    val rawDetail = e.message.orEmpty().trim().replace(Regex("\\s+"), " ").take(180)
+    val msg = rawDetail.lowercase()
+    val refineSuffix = if (isRefine) " मूळ घटक सुरक्षित आहे." else ""
+    val detailLine = if (rawDetail.isNotBlank()) "\n(तांत्रिक तपशील: $rawDetail)" else ""
+
     return when {
-      "app check" in msg || "403" in msg ->
-        "Firebase App Check पडताळणी अयशस्वी झाली (403). कृपया नवीन अ‍ॅप बिल्ड वापरा किंवा इंटरनेट तपासा.$suffix"
-      "quota" in msg || "429" in msg || "rate limit" in msg ->
-        "AI सेवेची तात्पुरती मर्यादा पूर्ण झाली आहे (429). कृपया काही सेकंदांनंतर पुन्हा प्रयत्न करा.$suffix"
-      "network" in msg || "unable to resolve host" in msg || "timeout" in msg ->
-        "इंटरनेट संपर्क नसल्यामुळे AI प्रक्रिया पूर्ण होऊ शकली नाही. कृपया नेटवर्क तपासा.$suffix"
-      else -> "AI प्रक्रिया करताना त्रुटी आली: ${e.localizedMessage ?: "कृपया पुन्हा प्रयत्न करा."}$suffix"
+      "not been used" in msg ||
+        "api has not been used" in msg ||
+        "firebasevertexai" in msg && "disabled" in msg ||
+        "permission_denied" in msg && "firebasevertexai" in msg ->
+        "Firebase AI Logic API या प्रोजेक्टसाठी अद्याप सक्रिय केलेली नाही. कृपया AI Studio मध्ये Firebase AI Logic सेटअप पूर्ण करा.$detailLine$refineSuffix"
+
+      "app check" in msg ||
+        "appcheck" in msg ||
+        "attestation" in msg ||
+        ("403" in msg && ("token" in msg || "unauthenticated" in msg || "app" in msg)) -> {
+        if (isDebugBuild) {
+          "Firebase App Check पडताळणी अयशस्वी झाली (403). थेट मोबाईलवरील Debug APK वापरताना खालील बटणावरून डिव्हाइस Debug Token कॉपी करून Firebase Console -> App Check मध्ये जोडा, किंवा AI Studio मधून चाचणी करा.$detailLine$refineSuffix"
+        } else {
+          "Firebase App Check पडताळणी अयशस्वी झाली (403). कृपया Release आवृत्तीसाठी वैध reCAPTCHA Enterprise की तपासा.$detailLine$refineSuffix"
+        }
+      }
+
+      "403" in msg ->
+        "Firebase AI सर्व्हरने विनंती नाकारली (403).$detailLine$refineSuffix"
+
+      e is QuotaExceededException ||
+        "quota" in msg ||
+        "429" in msg ||
+        "rate limit" in msg ||
+        "resource_exhausted" in msg ->
+        "AI सेवेची तात्पुरती मर्यादा पूर्ण झाली आहे (429). कृपया काही सेकंदांनंतर पुन्हा प्रयत्न करा.$refineSuffix"
+
+      "400" in msg || "413" in msg || "too large" in msg ->
+        "AI ला पाठवलेली माहिती किंवा फाइल आकार स्वीकारला गेला नाही. कृपया फाइल आकार (PDF < १० MB) तपासा.$detailLine$refineSuffix"
+
+      "network" in msg || "unable to resolve host" in msg || "timeout" in msg || "failed to connect" in msg ->
+        "इंटरनेट संपर्क नसल्यामुळे किंवा सर्व्हर उशीरामुळे AI प्रक्रिया पूर्ण होऊ शकली नाही. कृपया नेटवर्क तपासा.$refineSuffix"
+
+      else ->
+        "AI प्रक्रिया करताना त्रुटी आली: ${rawDetail.ifBlank { "कृपया पुन्हा प्रयत्न करा." }}$refineSuffix"
     }
   }
 }

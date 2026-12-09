@@ -60,7 +60,9 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.firebase.copyDebugTokenToClipboard
 import com.example.data.firebase.getAppCheckDiagnosticSummary
+import com.example.data.firebase.isUsingDebugAppCheckProvider
 import com.example.data.firebase.readStoredDebugToken
+import com.example.data.firebase.resetToRecaptchaProvider
 import com.example.data.firebase.resolveOrGenerateDebugToken
 import com.example.data.firebase.saveManualDebugToken
 import com.example.data.model.MarathiCurriculumDefaults
@@ -461,6 +463,32 @@ fun ProfileScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           if (BuildConfig.DEBUG) {
+            if (isUsingDebugAppCheckProvider()) {
+              OutlinedButton(
+                onClick = {
+                  val switched = resetToRecaptchaProvider(context)
+                  diagSummary = getAppCheckDiagnosticSummary(context)
+                  diagFeedback = if (switched) {
+                    "स्वयंचलित reCAPTCHA सुरक्षा सक्रिय झाली. आता कोणत्याही उपकरणावर Debug Token ची गरज नाही."
+                  } else {
+                    "recaptcha_site_key उपलब्ध नाही."
+                  }
+                },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("profile_reset_recaptcha_button"),
+              ) {
+                Text("स्वयंचलित reCAPTCHA मोडवर परत जा")
+              }
+            }
+
+            Text(
+              text = "खालील Debug Token पर्याय फक्त डेव्हलपर / एमुलेटर चाचणीसाठी आहेत:",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
             OutlinedButton(
               onClick = {
                 scope.launch {
@@ -468,9 +496,9 @@ fun ProfileScreen(
                   diagSummary = getAppCheckDiagnosticSummary(context)
                   if (!token.isNullOrBlank()) {
                     copyDebugTokenToClipboard(context, token)
-                    diagFeedback = "डिव्हाइस Debug Token क्लिपबोर्डवर कॉपी झाला. Firebase Console -> App Check -> Apps -> Manage debug tokens मध्ये पेस्ट करा."
+                    diagFeedback = "डिव्हाइस Debug Token क्लिपबोर्डवर कॉपी झाला."
                   } else {
-                    diagFeedback = "अद्याप स्थानिक Debug Token तयार झालेला नाही. एकदा AI निर्मिती बटण दाबून पुन्हा प्रयत्न करा."
+                    diagFeedback = "स्थानिक Debug Token तयार झालेला नाही (reCAPTCHA सक्रिय आहे)."
                   }
                 }
               },
@@ -481,13 +509,13 @@ fun ProfileScreen(
             ) {
               Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(modifier = Modifier.width(6.dp))
-              Text("डिव्हाइस Debug Token कॉपी करा")
+              Text("डेव्हलपर Debug Token कॉपी करा")
             }
 
             OutlinedTextField(
               value = manualTokenInput,
               onValueChange = { if (it.length <= 128) manualTokenInput = it },
-              label = { Text("किंवा नोंदणीकृत Debug Token पेस्ट करा (ऐच्छिक)") },
+              label = { Text("नोंदणीकृत Debug Token पेस्ट करा (फक्त डेव्हलपर)") },
               placeholder = { Text(readStoredDebugToken(context)?.let { "सद्य: ${it.take(8)}..." } ?: "UUID Token") },
               singleLine = true,
               modifier = Modifier
@@ -500,7 +528,7 @@ fun ProfileScreen(
                   onSuccess = {
                     manualTokenInput = ""
                     diagSummary = getAppCheckDiagnosticSummary(context)
-                    diagFeedback = "नवीन Debug Token जतन झाला. आता AI नियोजन निर्मिती पुन्हा तपासा."
+                    diagFeedback = "डेव्हलपर Debug Token जतन झाला."
                   },
                   onFailure = { err ->
                     diagFeedback = err.localizedMessage ?: "Token जतन करता आला नाही."

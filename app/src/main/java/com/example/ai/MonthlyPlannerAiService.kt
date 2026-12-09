@@ -1,12 +1,17 @@
 package com.example.ai
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.example.BuildConfig
 import com.example.data.firebase.PlanDraftEntryInput
 import com.example.data.firebase.QualityReportInput
+import com.example.data.firebase.isUsingDebugAppCheckProvider
+import java.io.ByteArrayOutputStream
+import kotlin.math.max
 import com.example.data.model.MAX_REFERENCE_FILE_BYTES
 import com.example.data.model.MarathiCurriculumDefaults
 import com.example.data.model.MonthlyPlan
@@ -69,8 +74,12 @@ data class UnitRefinementRequest(
 object MonthlyPlannerAiService {
 
   private const val TAG = "MonthlyPlannerAI"
-  private const val PRIMARY_TIMEOUT_MS = 28_000L
-  private const val FALLBACK_TIMEOUT_MS = 35_000L
+  internal const val PRIMARY_MODEL_NAME = "gemini-3.5-flash-lite"
+  internal const val FALLBACK_MODEL_NAME = "gemini-4-hydrogen"
+  private const val PRIMARY_TIMEOUT_MS = 40_000L
+  private const val FALLBACK_TIMEOUT_MS = 20_000L
+  private const val IMAGE_COMPRESS_THRESHOLD_BYTES = 350 * 1024
+  private const val IMAGE_MAX_DIMENSION_PX = 1280
   const val MAX_FILE_BYTES = MAX_REFERENCE_FILE_BYTES
 
   private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -171,7 +180,7 @@ object MonthlyPlannerAiService {
   private fun buildPlannerConfig(level: ThinkingLevel) = generationConfig {
     responseMimeType = "application/json"
     responseSchema = plannerResponseSchema
-    maxOutputTokens = 8192
+    maxOutputTokens = 6144
     thinkingConfig = thinkingConfig {
       thinkingLevel = level
     }
@@ -180,7 +189,7 @@ object MonthlyPlannerAiService {
   private fun buildUnitRefineConfig(level: ThinkingLevel) = generationConfig {
     responseMimeType = "application/json"
     responseSchema = unitSchema
-    maxOutputTokens = 4096
+    maxOutputTokens = 2048
     thinkingConfig = thinkingConfig {
       thinkingLevel = level
     }
@@ -188,32 +197,32 @@ object MonthlyPlannerAiService {
 
   private val primaryModel by lazy {
     Firebase.ai.generativeModel(
-      modelName = "gemini-4-hydrogen",
-      generationConfig = buildPlannerConfig(ThinkingLevel.LOW),
+      modelName = PRIMARY_MODEL_NAME,
+      generationConfig = buildPlannerConfig(ThinkingLevel.MINIMAL),
       systemInstruction = plannerSystemInstruction,
     )
   }
 
   private val fallbackModel by lazy {
     Firebase.ai.generativeModel(
-      modelName = "gemini-3.5-flash-lite",
-      generationConfig = buildPlannerConfig(ThinkingLevel.MINIMAL),
+      modelName = FALLBACK_MODEL_NAME,
+      generationConfig = buildPlannerConfig(ThinkingLevel.LOW),
       systemInstruction = plannerSystemInstruction,
     )
   }
 
   private val refinePrimaryModel by lazy {
     Firebase.ai.generativeModel(
-      modelName = "gemini-4-hydrogen",
-      generationConfig = buildUnitRefineConfig(ThinkingLevel.LOW),
+      modelName = PRIMARY_MODEL_NAME,
+      generationConfig = buildUnitRefineConfig(ThinkingLevel.MINIMAL),
       systemInstruction = refineSystemInstruction,
     )
   }
 
   private val refineFallbackModel by lazy {
     Firebase.ai.generativeModel(
-      modelName = "gemini-3.5-flash-lite",
-      generationConfig = buildUnitRefineConfig(ThinkingLevel.MINIMAL),
+      modelName = FALLBACK_MODEL_NAME,
+      generationConfig = buildUnitRefineConfig(ThinkingLevel.LOW),
       systemInstruction = refineSystemInstruction,
     )
   }
@@ -359,7 +368,7 @@ object MonthlyPlannerAiService {
       if (!annualProvided) {
         appendLine("\nटीप: शिक्षकांनी वार्षिक नियोजन जोडलेले नाही; त्यामुळे कोणताही अधिकृत पाठ किंवा निष्पत्ती कोड नक्की असल्याचा खोटा दावा करू नका आणि qualityReport मध्ये हे प्रामाणिकपणे कळवा.")
       }
-      appendLine("\nकिमान ४ ते ८ व्यावहारिक घटक ओळी तयार करा (संयुक्त विषय मोडमध्ये प्रत्येक विषयाचे स्वतंत्र व स्पष्ट लेबल असलेले किमान २ घटक द्या).")
+      appendLine("\n३ ते ६ नेमक्या, व्यावहारिक घटक ओळी तयार करा (संयुक्त विषय मोडमध्ये प्रत्येक विषयाचे स्वतंत्र व स्पष्ट लेबल असलेले किमान २ घटक द्या; प्रत्येक रकाना १–२ थेट वाक्यांत संक्षिप्त व उपयुक्त ठेवा).")
     }
 
     return content {
@@ -379,16 +388,61 @@ object MonthlyPlannerAiService {
           file.mimeType.startsWith("image/")
 
         if (isBinaryDoc) {
-          val effectiveMime = if (file.fileName.endsWith(".pdf", true)) "application/pdf" else file.mimeType
-          Log.d(TAG, "Attaching binary document ${file.fileName} ($effectiveMime, ${bytes.size} bytes)")
+          val baseMime = if (file.fileName.endsWith(".pdf", true)) "application/pdf" else file.mimeType
+          val (payloadBytes, effectiveMime) = if (baseMime.startsWith("image/")) {
+            maybeCompressImageBytes(bytes, baseMime)
+          } else {
+            bytes to baseMime
+          }
+          Log.d(TAG, "Attaching binary document ${file.fileName} ($effectiveMime, ${payloadBytes.size} bytes)")
           text("\n--- अपलोड दस्तऐवज [${file.role.promptHint}]: ${file.fileName} ---")
-          inlineData(bytes, effectiveMime)
+          inlineData(payloadBytes, effectiveMime)
         } else {
           val textBody = bytes.toString(Charsets.UTF_8).trimStart('\uFEFF').take(25_000)
           Log.d(TAG, "Attaching text document ${file.fileName} (${textBody.length} chars)")
           text("\n--- अपलोड फाइल [${file.role.promptHint}]: ${file.fileName} ---\n$textBody")
         }
       }
+    }
+  }
+
+  private fun maybeCompressImageBytes(rawBytes: ByteArray, mimeType: String): Pair<ByteArray, String> {
+    if (rawBytes.size <= IMAGE_COMPRESS_THRESHOLD_BYTES) return rawBytes to mimeType
+    return try {
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+      val maxDim = max(bounds.outWidth, bounds.outHeight)
+      var sample = 1
+      while (maxDim > 0 && maxDim / sample > IMAGE_MAX_DIMENSION_PX * 2) {
+        sample *= 2
+      }
+      val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+      val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+        ?: return rawBytes to mimeType
+      val curMax = max(decoded.width, decoded.height)
+      val scaled = if (curMax > IMAGE_MAX_DIMENSION_PX) {
+        val ratio = IMAGE_MAX_DIMENSION_PX.toFloat() / curMax.toFloat()
+        Bitmap.createScaledBitmap(
+          decoded,
+          (decoded.width * ratio).toInt().coerceAtLeast(1),
+          (decoded.height * ratio).toInt().coerceAtLeast(1),
+          true,
+        ).also { if (it !== decoded) decoded.recycle() }
+      } else {
+        decoded
+      }
+      val out = ByteArrayOutputStream()
+      scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+      scaled.recycle()
+      val compressed = out.toByteArray()
+      if (compressed.isNotEmpty() && compressed.size < rawBytes.size) {
+        compressed to "image/jpeg"
+      } else {
+        rawBytes to mimeType
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Image compression skipped: ${e.message}")
+      rawBytes to mimeType
     }
   }
 
@@ -618,12 +672,12 @@ object MonthlyPlannerAiService {
       return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
     } catch (e: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
-      Log.w(TAG, "Primary model timed out; failing over to flash-lite", e)
+      Log.w(TAG, "Primary model ($PRIMARY_MODEL_NAME) timed out; failing over to $FALLBACK_MODEL_NAME", e)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       if (!isTransientAiFailure(e)) throw e
-      Log.w(TAG, "Primary model hit transient error; failing over to flash-lite", e)
+      Log.w(TAG, "Primary model ($PRIMARY_MODEL_NAME) hit transient error; failing over to $FALLBACK_MODEL_NAME", e)
     }
     return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
   }
@@ -643,6 +697,7 @@ object MonthlyPlannerAiService {
     e: Exception,
     isRefine: Boolean,
     isDebugBuild: Boolean = BuildConfig.DEBUG,
+    isDebugProviderActive: Boolean = isUsingDebugAppCheckProvider(),
   ): String {
     val rawDetail = e.message.orEmpty().trim().replace(Regex("\\s+"), " ").take(180)
     val msg = rawDetail.lowercase()
@@ -660,10 +715,10 @@ object MonthlyPlannerAiService {
         "appcheck" in msg ||
         "attestation" in msg ||
         ("403" in msg && ("token" in msg || "unauthenticated" in msg || "app" in msg)) -> {
-        if (isDebugBuild) {
-          "Firebase App Check पडताळणी अयशस्वी झाली (403). थेट मोबाईलवरील Debug APK वापरताना खालील बटणावरून डिव्हाइस Debug Token कॉपी करून Firebase Console -> App Check मध्ये जोडा, किंवा AI Studio मधून चाचणी करा.$detailLine$refineSuffix"
+        if (isDebugBuild && isDebugProviderActive) {
+          "Firebase App Check Debug Token पडताळणी अयशस्वी झाली (403). Profile मधील 'AI व Firebase App Check निदान' मधून स्वयंचलित reCAPTCHA मोडवर स्विच करा किंवा Debug Token तपासा.$detailLine$refineSuffix"
         } else {
-          "Firebase App Check पडताळणी अयशस्वी झाली (403). कृपया Release आवृत्तीसाठी वैध reCAPTCHA Enterprise की तपासा.$detailLine$refineSuffix"
+          "Firebase App Check (reCAPTCHA) पडताळणी अयशस्वी झाली (403). कृपया Google Play Services व इंटरनेट तपासा किंवा अ‍ॅप पुन्हा उघडून प्रयत्न करा.$detailLine$refineSuffix"
         }
       }
 

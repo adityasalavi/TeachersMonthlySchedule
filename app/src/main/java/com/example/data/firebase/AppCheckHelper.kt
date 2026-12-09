@@ -19,9 +19,14 @@ private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
+private const val MODE_PREFS_NAME = "mashik_appcheck_mode_prefs"
+private const val KEY_EXPLICIT_DEBUG_TOKEN = "explicit_debug_token"
 
 @Volatile
 private var lastLaunchHadIntentDebugToken: Boolean = false
+
+@Volatile
+private var activeProviderIsDebug: Boolean = false
 
 private fun ensureFirebaseAppInitialized(context: Context): FirebaseApp {
   if (FirebaseApp.getApps(context).isEmpty()) {
@@ -38,6 +43,16 @@ private fun debugStorePrefs(context: Context): android.content.SharedPreferences
   )
 }
 
+private fun modePrefs(context: Context): android.content.SharedPreferences {
+  return context.getSharedPreferences(MODE_PREFS_NAME, Context.MODE_PRIVATE)
+}
+
+private fun resolveRecaptchaSiteKey(context: Context): String {
+  val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
+  if (resId == 0) return ""
+  return context.getString(resId).trim()
+}
+
 fun configureAppCheck(context: Context, intent: Intent?) {
   try {
     ensureFirebaseAppInitialized(context)
@@ -50,35 +65,61 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         debugStorePrefs(context).edit()
           .putString(DEBUG_SECRET_KEY, debugToken)
           .commit()
-        Log.d(TAG, "App Check debug secret configured from launch Intent.")
-      } else {
-        Log.w(TAG, "No debug token found in Intent extra; keeping stored/local debug secret.")
+        modePrefs(context).edit()
+          .putBoolean(KEY_EXPLICIT_DEBUG_TOKEN, true)
+          .commit()
+        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+          DebugAppCheckProviderFactory.getInstance()
+        )
+        activeProviderIsDebug = true
+        Log.d(TAG, "DebugAppCheckProviderFactory installed from launch Intent.")
+        return
       }
 
-      FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-        DebugAppCheckProviderFactory.getInstance()
-      )
-      Log.d(TAG, "DebugAppCheckProviderFactory installed.")
-    } else {
-      val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
-      if (resId != 0) {
-        val siteKey = context.getString(resId)
-        if (siteKey.isNotBlank()) {
-          FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-            RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-          )
-          Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-        } else {
-          Log.e(TAG, "recaptcha_site_key resource string is blank.")
-        }
+      val hasExplicitManualToken = modePrefs(context).getBoolean(KEY_EXPLICIT_DEBUG_TOKEN, false) &&
+        !readStoredDebugToken(context).isNullOrBlank()
+      if (hasExplicitManualToken) {
+        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+          DebugAppCheckProviderFactory.getInstance()
+        )
+        activeProviderIsDebug = true
+        Log.d(TAG, "DebugAppCheckProviderFactory installed using explicit saved debug token.")
+        return
+      }
+
+      val siteKey = resolveRecaptchaSiteKey(context)
+      if (siteKey.isNotBlank()) {
+        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+          RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+        )
+        activeProviderIsDebug = false
+        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed automatically for device use.")
       } else {
-        Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+          DebugAppCheckProviderFactory.getInstance()
+        )
+        activeProviderIsDebug = true
+        Log.w(TAG, "recaptcha_site_key missing; falling back to DebugAppCheckProviderFactory.")
+      }
+    } else {
+      val siteKey = resolveRecaptchaSiteKey(context)
+      if (siteKey.isNotBlank()) {
+        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+          RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+        )
+        activeProviderIsDebug = false
+        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+      } else {
+        activeProviderIsDebug = false
+        Log.e(TAG, "recaptcha_site_key string resource not found or blank in release build.")
       }
     }
   } catch (e: Exception) {
     Log.e(TAG, "Failed to initialize Firebase App Check", e)
   }
 }
+
+fun isUsingDebugAppCheckProvider(): Boolean = activeProviderIsDebug
 
 fun readStoredDebugToken(context: Context): String? {
   return try {
@@ -124,13 +165,39 @@ fun saveManualDebugToken(context: Context, rawToken: String): Result<String> {
     if (!committed) {
       return Result.failure(IllegalStateException("Debug Token जतन करता आला नाही."))
     }
+    modePrefs(context).edit()
+      .putBoolean(KEY_EXPLICIT_DEBUG_TOKEN, true)
+      .commit()
     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
       DebugAppCheckProviderFactory.getInstance()
     )
+    activeProviderIsDebug = true
     Result.success(trimmed)
   } catch (e: Exception) {
     Log.e(TAG, "Failed saving manual debug token", e)
     Result.failure(e)
+  }
+}
+
+fun resetToRecaptchaProvider(context: Context): Boolean {
+  return try {
+    ensureFirebaseAppInitialized(context)
+    modePrefs(context).edit()
+      .putBoolean(KEY_EXPLICIT_DEBUG_TOKEN, false)
+      .commit()
+    val siteKey = resolveRecaptchaSiteKey(context)
+    if (siteKey.isNotBlank()) {
+      FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+        RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+      )
+      activeProviderIsDebug = false
+      true
+    } else {
+      false
+    }
+  } catch (e: Exception) {
+    Log.e(TAG, "Failed switching to reCAPTCHA App Check provider", e)
+    false
   }
 }
 
@@ -140,26 +207,23 @@ fun copyDebugTokenToClipboard(context: Context, token: String) {
 }
 
 fun getAppCheckDiagnosticSummary(context: Context): String {
-  return if (BuildConfig.DEBUG) {
-    val stored = readStoredDebugToken(context)
-    val masked = when {
-      stored.isNullOrBlank() -> "अद्याप तयार नाही"
-      stored.length <= 12 -> stored
-      else -> "${stored.take(8)}...${stored.takeLast(4)}"
-    }
-    val source = when {
-      lastLaunchHadIntentDebugToken -> "AI Studio Launch Intent मधून प्राप्त"
-      !stored.isNullOrBlank() -> "डिव्हाइसमध्ये जतन केलेला Debug Token"
-      else -> "अद्याप स्थानिक Token तयार झालेला नाही"
-    }
-    "मोड: Debug APK • सद्य स्थिती: $source ($masked). थेट मोबाईलवर APK वापरताना हा डिव्हाइस Token Firebase Console -> App Check (Manage debug tokens) मध्ये नोंदणीकृत असणे आवश्यक आहे."
-  } else {
-    val resId = context.resources.getIdentifier(RECAPTCHA_SITE_KEY_RES, "string", context.packageName)
-    val siteKey = if (resId != 0) context.getString(resId) else ""
-    if (siteKey.isNotBlank()) {
-      "मोड: Release APK • reCAPTCHA Enterprise की सक्रिय आहे."
-    } else {
-      "मोड: Release APK • चेतावणी: recaptcha_site_key सेट केलेली नाही, त्यामुळे App Check 403 त्रुटी येऊ शकते."
+  val siteKeyPresent = resolveRecaptchaSiteKey(context).isNotBlank()
+  return when {
+    !BuildConfig.DEBUG && siteKeyPresent ->
+      "स्थिती: Release आवृत्ती • सर्व उपकरणांसाठी स्वयंचलित reCAPTCHA Enterprise सुरक्षा सक्रिय आहे."
+    !BuildConfig.DEBUG ->
+      "स्थिती: Release आवृत्ती • चेतावणी: recaptcha_site_key सापडली नाही."
+    !activeProviderIsDebug && siteKeyPresent ->
+      "स्थिती: सर्व उपकरणांसाठी स्वयंचलित reCAPTCHA Enterprise सुरक्षा सक्रिय आहे (कोणताही Debug Token कॉपी करण्याची गरज नाही)."
+    else -> {
+      val stored = readStoredDebugToken(context)
+      val masked = when {
+        stored.isNullOrBlank() -> "अद्याप तयार नाही"
+        stored.length <= 12 -> stored
+        else -> "${stored.take(8)}...${stored.takeLast(4)}"
+      }
+      val source = if (lastLaunchHadIntentDebugToken) "AI Studio Launch Intent" else "जतन केलेला Debug Token"
+      "स्थिती: Debug Token मोड ($source: $masked)."
     }
   }
 }

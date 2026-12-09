@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.runtime.rememberCoroutineScope
 import com.example.BuildConfig
 import com.example.data.firebase.copyDebugTokenToClipboard
+import com.example.data.firebase.isUsingDebugAppCheckProvider
 import com.example.data.firebase.resolveOrGenerateDebugToken
 import kotlinx.coroutines.launch
 import androidx.compose.material3.AlertDialog
@@ -563,6 +564,7 @@ fun PlannerFormScreen(
       if (!aiError.isNullOrBlank()) {
         item {
           val showDebugTokenAction = BuildConfig.DEBUG &&
+            isUsingDebugAppCheckProvider() &&
             (aiError.contains("403") || aiError.contains("App Check", ignoreCase = true))
           Surface(
             color = MaterialTheme.colorScheme.errorContainer,
@@ -610,6 +612,11 @@ fun PlannerFormScreen(
                   Spacer(modifier = Modifier.width(6.dp))
                   Text("डिव्हाइस Debug Token कॉपी करा")
                 }
+                Text(
+                  text = "टीप: कॉपी केलेला Token Firebase Console → App Check → Apps → Manage debug tokens मध्ये एकदाच जोडा; किंवा signed Release APK वापरा (त्यात Debug Token ची गरज नसते).",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                )
               }
             }
           }
@@ -671,7 +678,7 @@ fun PlannerFormScreen(
                 modifier = Modifier.size(20.dp),
               )
               Spacer(modifier = Modifier.width(8.dp))
-              Text("Gemini AI द्वारे नियोजन तयार होत आहे...")
+              Text("वेगवान Gemini Flash-Lite द्वारे नियोजन तयार होत आहे...")
             } else {
               Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
               Spacer(modifier = Modifier.width(8.dp))

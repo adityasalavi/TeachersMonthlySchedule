@@ -3,7 +3,8 @@
     <string name="app_subtitle">मासिक नियोजन पत्रक • क्लाउड सिंक</string>
     <string name="sign_in_google">Google खात्याने लॉगिन करा</string>
     <string name="sign_out">लॉगआउट करा</string>
-    <string name="tab_plans">नियोजन</string>
-    <string name="tab_files">फाइल्स</string>
-    <string name="tab_profile">प्रोफाइल</string>
+    <string name="tab_create">नियोजन निर्मिती</string>
+    <string name="tab_workspace">१० स्तंभी तक्ता</string>
+    <string name="tab_saved">जतन नियोजने</string>
+    <string name="tab_references">वार्षिक संदर्भ</string>
 </resources>

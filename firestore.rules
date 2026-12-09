@@ -37,6 +37,7 @@ service cloud.firestore {
              data.email is string && data.email.size() <= 150 &&
              (!('designation' in data) || (data.designation is string && data.designation.size() <= 80)) &&
              (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 150)) &&
+             (!('kendra' in data) || (data.kendra is string && data.kendra.size() <= 100)) &&
              (!('udiseCode' in data) || (data.udiseCode is string && data.udiseCode.size() <= 30)) &&
              (!('talukaDistrict' in data) || (data.talukaDistrict is string && data.talukaDistrict.size() <= 100)) &&
              (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 30)) &&
@@ -52,12 +53,26 @@ service cloud.firestore {
              data.monthName is string && data.monthName.size() >= 1 && data.monthName.size() <= 40 &&
              data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 30 &&
              data.standard is string && data.standard.size() >= 1 && data.standard.size() <= 50 &&
-             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200 &&
+             (!('subjectsList' in data) || (data.subjectsList is list && data.subjectsList.size() <= 20)) &&
+             (!('combinedMode' in data) || (data.combinedMode is bool)) &&
+             (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 150)) &&
+             (!('kendra' in data) || (data.kendra is string && data.kendra.size() <= 100)) &&
+             (!('taluka' in data) || (data.taluka is string && data.taluka.size() <= 100)) &&
+             (!('district' in data) || (data.district is string && data.district.size() <= 100)) &&
              data.workingDays is int && data.workingDays >= 0 && data.workingDays <= 31 &&
+             (!('workingDaysInfo' in data) || (data.workingDaysInfo is string && data.workingDaysInfo.size() <= 1000)) &&
+             (!('summaryNote' in data) || (data.summaryNote is string && data.summaryNote.size() <= 2000)) &&
              data.status in ['DRAFT', 'IN_PROGRESS', 'COMPLETED'] &&
              data.totalEntries is int && data.totalEntries >= 0 && data.totalEntries <= 200 &&
              data.completedEntries is int && data.completedEntries >= 0 && data.completedEntries <= 200 &&
-             (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 2000)) &&
+             (!('annualPlanProvided' in data) || (data.annualPlanProvided is bool)) &&
+             (!('annualPlanStatus' in data) || (data.annualPlanStatus is string && data.annualPlanStatus.size() <= 500)) &&
+             (!('sourcePriorityUsed' in data) || (data.sourcePriorityUsed is list && data.sourcePriorityUsed.size() <= 20)) &&
+             (!('discrepancies' in data) || (data.discrepancies is list && data.discrepancies.size() <= 30)) &&
+             (!('missingInfoNotices' in data) || (data.missingInfoNotices is list && data.missingInfoNotices.size() <= 30)) &&
+             (!('verificationChecklist' in data) || (data.verificationChecklist is list && data.verificationChecklist.size() <= 30)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -65,10 +80,20 @@ service cloud.firestore {
     function isValidPlanEntry(data, userId, planId) {
       return data.userId is string && data.userId == userId &&
              data.planId is string && data.planId == planId &&
-             data.weekLabel is string && data.weekLabel.size() >= 1 && data.weekLabel.size() <= 40 &&
              data.unitName is string && data.unitName.size() >= 1 && data.unitName.size() <= 200 &&
+             (!('subjectName' in data) || (data.subjectName is string && data.subjectName.size() <= 120)) &&
+             (!('lessonUnit' in data) || (data.lessonUnit is string && data.lessonUnit.size() <= 200)) &&
+             (!('content' in data) || (data.content is string && data.content.size() <= 1000)) &&
+             (!('learningOutcomes' in data) || (data.learningOutcomes is string && data.learningOutcomes.size() <= 1000)) &&
+             (!('microOutcomes' in data) || (data.microOutcomes is string && data.microOutcomes.size() <= 1000)) &&
+             (!('teacherGuidedSession' in data) || (data.teacherGuidedSession is string && data.teacherGuidedSession.size() <= 1200)) &&
+             (!('groupWorkSession' in data) || (data.groupWorkSession is string && data.groupWorkSession.size() <= 1200)) &&
+             (!('individualPractice' in data) || (data.individualPractice is string && data.individualPractice.size() <= 1200)) &&
+             (!('materialsAndPrep' in data) || (data.materialsAndPrep is string && data.materialsAndPrep.size() <= 1000)) &&
+             (!('assessment' in data) || (data.assessment is string && data.assessment.size() <= 1000)) &&
+             (!('parentActivities' in data) || (data.parentActivities is string && data.parentActivities.size() <= 1000)) &&
+             (!('weekLabel' in data) || (data.weekLabel is string && data.weekLabel.size() <= 40)) &&
              (!('subUnit' in data) || (data.subUnit is string && data.subUnit.size() <= 300)) &&
-             (!('learningOutcomes' in data) || (data.learningOutcomes is string && data.learningOutcomes.size() <= 600)) &&
              (!('teachingMethod' in data) || (data.teachingMethod is string && data.teachingMethod.size() <= 300)) &&
              (!('teachingAids' in data) || (data.teachingAids is string && data.teachingAids.size() <= 300)) &&
              (!('evaluationMethod' in data) || (data.evaluationMethod is string && data.evaluationMethod.size() <= 300)) &&
@@ -80,15 +105,27 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidAnnualReference(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+             data.standard is string && data.standard.size() >= 1 && data.standard.size() <= 50 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+             data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 30 &&
+             data.referenceText is string && data.referenceText.size() >= 1 && data.referenceText.size() <= 40000 &&
+             (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 150)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidGeneratedFile(data, userId) {
       return data.userId is string && data.userId == userId &&
              data.planId is string && data.planId.size() >= 1 && data.planId.size() <= 128 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
-             data.fileFormat in ['PDF', 'CSV'] &&
+             data.fileFormat in ['PDF', 'CSV', 'DOC'] &&
              data.monthName is string && data.monthName.size() >= 1 && data.monthName.size() <= 40 &&
              data.academicYear is string && data.academicYear.size() >= 1 && data.academicYear.size() <= 30 &&
              data.standard is string && data.standard.size() >= 1 && data.standard.size() <= 50 &&
-             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 80 &&
+             data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200 &&
              (!('schoolName' in data) || (data.schoolName is string && data.schoolName.size() <= 150)) &&
              (!('teacherName' in data) || (data.teacherName is string && data.teacherName.size() <= 100)) &&
              data.rowCount is int && data.rowCount >= 0 && data.rowCount <= 200 &&
@@ -105,7 +142,7 @@ service cloud.firestore {
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'fullName', 'email', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
-                         'userId', 'fullName', 'email', 'designation', 'schoolName',
+                         'userId', 'fullName', 'email', 'designation', 'schoolName', 'kendra',
                          'udiseCode', 'talukaDistrict', 'academicYear', 'defaultClasses',
                          'createdAt', 'updatedAt'
                        ]) &&
@@ -117,7 +154,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'fullName', 'email', 'designation', 'schoolName',
+                         'fullName', 'email', 'designation', 'schoolName', 'kendra',
                          'udiseCode', 'talukaDistrict', 'academicYear', 'defaultClasses',
                          'updatedAt'
                        ]);
@@ -137,8 +174,13 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'userId', 'title', 'monthIndex', 'monthName', 'academicYear',
-                           'standard', 'subject', 'workingDays', 'status',
-                           'totalEntries', 'completedEntries', 'notes', 'createdAt', 'updatedAt'
+                           'standard', 'subject', 'subjectsList', 'combinedMode',
+                           'schoolName', 'kendra', 'taluka', 'district',
+                           'workingDays', 'workingDaysInfo', 'summaryNote',
+                           'status', 'totalEntries', 'completedEntries', 'notes',
+                           'annualPlanProvided', 'annualPlanStatus', 'sourcePriorityUsed',
+                           'discrepancies', 'missingInfoNotices', 'verificationChecklist',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidMonthlyPlan(incoming(), userId);
 
@@ -149,8 +191,13 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'title', 'monthIndex', 'monthName', 'academicYear',
-                           'standard', 'subject', 'workingDays', 'status',
-                           'totalEntries', 'completedEntries', 'notes', 'updatedAt'
+                           'standard', 'subject', 'subjectsList', 'combinedMode',
+                           'schoolName', 'kendra', 'taluka', 'district',
+                           'workingDays', 'workingDaysInfo', 'summaryNote',
+                           'status', 'totalEntries', 'completedEntries', 'notes',
+                           'annualPlanProvided', 'annualPlanStatus', 'sourcePriorityUsed',
+                           'discrepancies', 'missingInfoNotices', 'verificationChecklist',
+                           'updatedAt'
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(planId);
@@ -163,14 +210,17 @@ service cloud.firestore {
                            isValidId(planId) &&
                            isValidId(entryId) &&
                            incoming().keys().hasAll([
-                             'userId', 'planId', 'weekLabel', 'unitName',
+                             'userId', 'planId', 'unitName',
                              'periodsCount', 'completed', 'orderIndex', 'createdAt', 'updatedAt'
                            ]) &&
                            incoming().keys().hasOnly([
-                             'userId', 'planId', 'weekLabel', 'unitName', 'subUnit',
-                             'learningOutcomes', 'teachingMethod', 'teachingAids',
-                             'evaluationMethod', 'homeworkActivity', 'periodsCount',
-                             'completed', 'orderIndex', 'createdAt', 'updatedAt'
+                             'userId', 'planId', 'subjectName', 'lessonUnit', 'content',
+                             'learningOutcomes', 'microOutcomes', 'teacherGuidedSession',
+                             'groupWorkSession', 'individualPractice', 'materialsAndPrep',
+                             'assessment', 'parentActivities',
+                             'weekLabel', 'unitName', 'subUnit', 'teachingMethod',
+                             'teachingAids', 'evaluationMethod', 'homeworkActivity',
+                             'periodsCount', 'completed', 'orderIndex', 'createdAt', 'updatedAt'
                            ]) &&
                            isValidPlanEntry(incoming(), userId, planId) &&
                            exists(/databases/$(database)/documents/users/$(userId)/monthly_plans/$(planId));
@@ -183,13 +233,46 @@ service cloud.firestore {
                            incoming().planId == existing().planId &&
                            incoming().createdAt == existing().createdAt &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'weekLabel', 'unitName', 'subUnit', 'learningOutcomes',
+                             'subjectName', 'lessonUnit', 'content', 'learningOutcomes',
+                             'microOutcomes', 'teacherGuidedSession', 'groupWorkSession',
+                             'individualPractice', 'materialsAndPrep', 'assessment',
+                             'parentActivities', 'weekLabel', 'unitName', 'subUnit',
                              'teachingMethod', 'teachingAids', 'evaluationMethod',
-                             'homeworkActivity', 'periodsCount', 'completed', 'orderIndex', 'updatedAt'
+                             'homeworkActivity', 'periodsCount', 'completed', 'orderIndex',
+                             'updatedAt'
                            ]);
 
           allow delete: if isOwner(userId) && isValidId(planId) && isValidId(entryId);
         }
+      }
+
+      match /annual_references/{refId} {
+        allow get: if isOwner(userId) && isValidId(refId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(refId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'title', 'standard', 'subject', 'academicYear',
+                           'referenceText', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'standard', 'subject', 'academicYear',
+                           'referenceText', 'fileName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidAnnualReference(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(refId) &&
+                         isValidAnnualReference(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'standard', 'subject', 'academicYear',
+                           'referenceText', 'fileName', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(refId);
       }
 
       match /generated_files/{fileId} {

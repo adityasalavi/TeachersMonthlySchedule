@@ -1,0 +1,675 @@
+package com.example.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.ai.MonthlyPlannerAiService
+import com.example.ai.PlannerGenerationRequest
+import com.example.data.model.AnnualReference
+import com.example.data.model.MarathiCurriculumDefaults
+import com.example.data.model.ReferenceFileRole
+import com.example.data.model.UploadedRefFile
+import com.example.data.model.UserProfile
+import com.example.ui.viewmodel.UiState
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PlannerFormScreen(
+  profileState: UiState<UserProfile?>,
+  annualRefsState: UiState<List<AnnualReference>>,
+  pendingLoadedRef: AnnualReference?,
+  isBusy: Boolean,
+  isOnline: Boolean,
+  aiError: String?,
+  onConsumeLoadedRef: () -> Unit,
+  onClearAiError: () -> Unit,
+  onShowMessage: (String) -> Unit,
+  onGenerateWithAi: (monthIndex: Int, request: PlannerGenerationRequest) -> Unit,
+  onCreateManualPlan: (
+    monthIndex: Int,
+    monthName: String,
+    academicYear: String,
+    standard: String,
+    subjects: List<String>,
+    combinedMode: Boolean,
+    schoolName: String,
+    kendra: String,
+    taluka: String,
+    district: String,
+    workingDays: Int,
+    notes: String,
+  ) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val context = LocalContext.current
+  val profile = (profileState as? UiState.Success)?.data
+  val annualRefs = (annualRefsState as? UiState.Success)?.data.orEmpty()
+
+  var academicYear by rememberSaveable { mutableStateOf("२०२६-२७") }
+  var selectedGrade by rememberSaveable { mutableStateOf(MarathiCurriculumDefaults.standards[4]) }
+  var selectedMonthIdx by rememberSaveable { mutableStateOf(MarathiCurriculumDefaults.academicMonths.first().index) }
+  var combinedMode by rememberSaveable { mutableStateOf(false) }
+  var singleSubject by rememberSaveable { mutableStateOf("मराठी") }
+  val combinedSubjects = remember { mutableStateListOf("मराठी", "गणित") }
+  var customSubjectInput by rememberSaveable { mutableStateOf("") }
+
+  var schoolName by rememberSaveable { mutableStateOf("") }
+  var kendra by rememberSaveable { mutableStateOf("") }
+  var taluka by rememberSaveable { mutableStateOf("") }
+  var district by rememberSaveable { mutableStateOf("") }
+  var workingDaysText by rememberSaveable { mutableStateOf("22") }
+  var workingDaysNotes by rememberSaveable { mutableStateOf("") }
+
+  var annualPlanText by rememberSaveable { mutableStateOf("") }
+  var textbookText by rememberSaveable { mutableStateOf("") }
+  var teacherInstructions by rememberSaveable { mutableStateOf("") }
+  val uploadedFiles = remember { mutableStateListOf<UploadedRefFile>() }
+  var showPickAnnualRefDialog by remember { mutableStateOf(false) }
+  var profileHydrated by rememberSaveable { mutableStateOf(false) }
+
+  LaunchedEffect(profile) {
+    if (!profileHydrated && profile != null) {
+      if (profile.academicYear.isNotBlank()) academicYear = profile.academicYear
+      if (profile.schoolName.isNotBlank()) schoolName = profile.schoolName
+      if (profile.kendra.isNotBlank()) kendra = profile.kendra
+      if (profile.talukaDistrict.isNotBlank()) {
+        val parts = profile.talukaDistrict.split(",").map { it.trim() }
+        if (parts.isNotEmpty() && taluka.isBlank()) taluka = parts[0]
+        if (parts.size > 1 && district.isBlank()) district = parts[1]
+      }
+      profileHydrated = true
+    }
+  }
+
+  LaunchedEffect(pendingLoadedRef) {
+    if (pendingLoadedRef != null) {
+      selectedGrade = pendingLoadedRef.standard.ifBlank { selectedGrade }
+      if (!combinedMode) singleSubject = pendingLoadedRef.subject.ifBlank { singleSubject }
+      else if (!combinedSubjects.contains(pendingLoadedRef.subject)) {
+        combinedSubjects.add(pendingLoadedRef.subject)
+      }
+      annualPlanText = pendingLoadedRef.referenceText
+      academicYear = pendingLoadedRef.academicYear.ifBlank { academicYear }
+      onConsumeLoadedRef()
+    }
+  }
+
+  val filePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri: Uri? ->
+    if (uri != null) {
+      MonthlyPlannerAiService.readFileMeta(context, uri).fold(
+        onSuccess = { uploadedFiles.add(it) },
+        onFailure = { onShowMessage(it.localizedMessage ?: "फाइल जोडताना त्रुटी आली.") },
+      )
+    }
+  }
+
+  val selectedMonth = MarathiCurriculumDefaults.academicMonths.firstOrNull { it.index == selectedMonthIdx }
+    ?: MarathiCurriculumDefaults.academicMonths.first()
+  val gradeSubjects = remember(selectedGrade) { MarathiCurriculumDefaults.subjectsForGrade(selectedGrade) }
+  val activeSubjects = if (combinedMode) combinedSubjects.toList() else listOf(singleSubject)
+  val combinedError = combinedMode && combinedSubjects.size < 2
+
+  Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    LazyColumn(
+      modifier = Modifier
+        .fillMaxSize()
+        .widthIn(max = 820.dp),
+      contentPadding = PaddingValues(16.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+      // Section 1: Basic Academic Metadata
+      item {
+        AcademicCard(title = "१. शैक्षणिक व शाळा तपशील") {
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+              value = academicYear,
+              onValueChange = { if (it.length <= 30) academicYear = it },
+              label = { Text("शैक्षणिक वर्ष") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = workingDaysText,
+              onValueChange = { s -> if (s.all { it.isDigit() } && s.length <= 2) workingDaysText = s },
+              label = { Text("कामाचे दिवस") },
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              singleLine = true,
+              modifier = Modifier.weight(0.8f),
+            )
+          }
+
+          Text("इयत्ता निवडा (महाराष्ट्र १ ते ८)", style = MaterialTheme.typography.labelLarge)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            MarathiCurriculumDefaults.standards.forEach { std ->
+              FilterChip(
+                selected = selectedGrade == std,
+                onClick = {
+                  selectedGrade = std
+                  val allowed = MarathiCurriculumDefaults.subjectsForGrade(std)
+                  if (!combinedMode && singleSubject !in allowed) singleSubject = allowed.first()
+                },
+                label = { Text(std, style = MaterialTheme.typography.labelMedium) },
+              )
+            }
+          }
+
+          Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(10.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+              Text(
+                text = MarathiCurriculumDefaults.pedagogyFocusForGrade(selectedGrade),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
+            }
+          }
+
+          Text("महिना निवडा (जून ते एप्रिल)", style = MaterialTheme.typography.labelLarge)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            MarathiCurriculumDefaults.academicMonths.forEach { month ->
+              FilterChip(
+                selected = selectedMonthIdx == month.index,
+                onClick = { selectedMonthIdx = month.index },
+                label = { Text(month.name, style = MaterialTheme.typography.labelMedium) },
+              )
+            }
+          }
+
+          OutlinedTextField(
+            value = schoolName,
+            onValueChange = { if (it.length <= 150) schoolName = it },
+            label = { Text("शाळेचे नाव") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("planner_school_input"),
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+              value = kendra,
+              onValueChange = { if (it.length <= 100) kendra = it },
+              label = { Text("केंद्र") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = taluka,
+              onValueChange = { if (it.length <= 100) taluka = it },
+              label = { Text("तालुका") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+            OutlinedTextField(
+              value = district,
+              onValueChange = { if (it.length <= 100) district = it },
+              label = { Text("जिल्हा") },
+              singleLine = true,
+              modifier = Modifier.weight(1f),
+            )
+          }
+
+          OutlinedTextField(
+            value = workingDaysNotes,
+            onValueChange = { if (it.length <= 500) workingDaysNotes = it },
+            label = { Text("सुट्ट्या / परीक्षा / कामाच्या दिवसांची टीप (ऐच्छिक)") },
+            minLines = 2,
+            maxLines = 3,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+      }
+
+      // Section 2: Subject Mode (Single vs Combined)
+      item {
+        AcademicCard(title = "२. विषय निवड (एकल / संयुक्त)") {
+          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            SegmentedButton(
+              selected = !combinedMode,
+              onClick = { combinedMode = false },
+              shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+            ) {
+              Text("एकल विषय")
+            }
+            SegmentedButton(
+              selected = combinedMode,
+              onClick = { combinedMode = true },
+              shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+            ) {
+              Text("संयुक्त विषय (२+)")
+            }
+          }
+
+          if (!combinedMode) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              gradeSubjects.forEach { subj ->
+                FilterChip(
+                  selected = singleSubject == subj,
+                  onClick = { singleSubject = subj },
+                  label = { Text(subj) },
+                )
+              }
+            }
+            OutlinedTextField(
+              value = customSubjectInput,
+              onValueChange = { if (it.length <= 60) customSubjectInput = it },
+              label = { Text("किंवा वेगळा विषय लिहा (ऐच्छिक)") },
+              trailingIcon = {
+                if (customSubjectInput.isNotBlank()) {
+                  TextButton(onClick = {
+                    singleSubject = customSubjectInput.trim()
+                    customSubjectInput = ""
+                  }) { Text("निवडा") }
+                }
+              },
+              singleLine = true,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          } else {
+            Text(
+              text = "किमान २ विषय निवडा (सध्या निवडलेले: ${combinedSubjects.size})",
+              style = MaterialTheme.typography.bodySmall,
+              color = if (combinedError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              (gradeSubjects + combinedSubjects).distinct().forEach { subj ->
+                val selected = subj in combinedSubjects
+                FilterChip(
+                  selected = selected,
+                  onClick = {
+                    if (selected) combinedSubjects.remove(subj) else combinedSubjects.add(subj)
+                  },
+                  label = { Text(subj) },
+                )
+              }
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              OutlinedTextField(
+                value = customSubjectInput,
+                onValueChange = { if (it.length <= 60) customSubjectInput = it },
+                label = { Text("इतर विषय जोडा") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+              )
+              OutlinedButton(
+                onClick = {
+                  val clean = customSubjectInput.trim()
+                  if (clean.isNotEmpty() && !combinedSubjects.contains(clean)) {
+                    combinedSubjects.add(clean)
+                  }
+                  customSubjectInput = ""
+                },
+                modifier = Modifier.height(48.dp),
+              ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("जोडा")
+              }
+            }
+          }
+        }
+      }
+
+      // Section 3: References & Multimodal File Uploads
+      item {
+        AcademicCard(title = "३. संदर्भ मजकूर व फाइल्स अपलोड (१० MB मर्यादा)") {
+          if (annualRefs.isNotEmpty()) {
+            OutlinedButton(
+              onClick = { showPickAnnualRefDialog = true },
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("load_annual_ref_button"),
+            ) {
+              Icon(Icons.Rounded.BookmarkAdded, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("जतन वार्षिक संदर्भातून लोड करा (${annualRefs.size})")
+            }
+          }
+
+          OutlinedTextField(
+            value = annualPlanText,
+            onValueChange = { if (it.length <= 20000) annualPlanText = it },
+            label = { Text("वार्षिक नियोजन मजकूर (ऐच्छिक)") },
+            minLines = 2,
+            maxLines = 4,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            value = textbookText,
+            onValueChange = { if (it.length <= 20000) textbookText = it },
+            label = { Text("पाठ्यपुस्तक / घटक / अनुक्रमणिका मजकूर (ऐच्छिक)") },
+            minLines = 2,
+            maxLines = 4,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            value = teacherInstructions,
+            onValueChange = { if (it.length <= 6000) teacherInstructions = it },
+            label = { Text("शिक्षकांच्या विशेष सूचना (ऐच्छिक)") },
+            minLines = 2,
+            maxLines = 3,
+            modifier = Modifier.fillMaxWidth(),
+          )
+
+          OutlinedButton(
+            onClick = {
+              filePicker.launch(
+                arrayOf(
+                  "application/pdf",
+                  "image/*",
+                  "text/plain",
+                  "text/csv",
+                  "text/comma-separated-values",
+                  "text/markdown",
+                  "*/*",
+                )
+              )
+            },
+            enabled = !isBusy,
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("planner_upload_ref_file_button"),
+          ) {
+            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("दस्तऐवज अपलोड करा (PDF, प्रतिमा, TXT, CSV, MD)")
+          }
+
+          uploadedFiles.forEachIndexed { idx, file ->
+            UploadedFileRoleCard(
+              file = file,
+              onRoleChange = { newRole -> uploadedFiles[idx] = file.copy(role = newRole) },
+              onRemove = { uploadedFiles.removeAt(idx) },
+            )
+          }
+        }
+      }
+
+      if (!aiError.isNullOrBlank()) {
+        item {
+          Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(12.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = aiError,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(onClick = onClearAiError) {
+                Icon(Icons.Rounded.Close, contentDescription = "बंद करा", tint = MaterialTheme.colorScheme.error)
+              }
+            }
+          }
+        }
+      }
+
+      // Generate Buttons
+      item {
+        val workingDays = (workingDaysText.toIntOrNull() ?: 22).coerceIn(0, 31)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Button(
+            onClick = {
+              if (combinedError) {
+                onShowMessage("संयुक्त विषय मोडमध्ये कृपया किमान २ विषय निवडा.")
+                return@Button
+              }
+              onGenerateWithAi(
+                selectedMonth.index,
+                PlannerGenerationRequest(
+                  academicYear = academicYear.trim().ifBlank { "२०२६-२७" },
+                  standard = selectedGrade,
+                  monthName = selectedMonth.name,
+                  subjects = activeSubjects,
+                  combinedMode = combinedMode,
+                  schoolName = schoolName.trim(),
+                  kendra = kendra.trim(),
+                  taluka = taluka.trim(),
+                  district = district.trim(),
+                  workingDays = workingDays,
+                  workingDaysNotes = workingDaysNotes.trim(),
+                  annualPlanText = annualPlanText.trim(),
+                  textbookText = textbookText.trim(),
+                  teacherInstructions = teacherInstructions.trim(),
+                  uploadedFiles = uploadedFiles.toList(),
+                ),
+              )
+            },
+            enabled = !isBusy && !combinedError && isOnline,
+            modifier = Modifier.fillMaxWidth().height(52.dp).testTag("generate_ai_plan_button"),
+          ) {
+            if (isBusy) {
+              CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.onPrimary,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(20.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Gemini AI द्वारे नियोजन तयार होत आहे...")
+            } else {
+              Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                if (isOnline) "AI द्वारे १० स्तंभी नियोजन तयार करा" else "AI निर्मितीसाठी इंटरनेट आवश्यक",
+              )
+            }
+          }
+
+          OutlinedButton(
+            onClick = {
+              if (combinedError) {
+                onShowMessage("संयुक्त विषय मोडमध्ये कृपया किमान २ विषय निवडा.")
+                return@OutlinedButton
+              }
+              onCreateManualPlan(
+                selectedMonth.index,
+                selectedMonth.name,
+                academicYear.trim().ifBlank { "२०२६-२७" },
+                selectedGrade,
+                activeSubjects,
+                combinedMode,
+                schoolName.trim(),
+                kendra.trim(),
+                taluka.trim(),
+                district.trim(),
+                workingDays,
+                workingDaysNotes.trim(),
+              )
+            },
+            enabled = !isBusy && !combinedError,
+            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("create_manual_plan_button"),
+          ) {
+            Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("रिकामे / मॅन्युअल १० स्तंभी पत्रक तयार करा")
+          }
+        }
+        Spacer(modifier = Modifier.height(20.dp))
+      }
+    }
+  }
+
+  if (showPickAnnualRefDialog) {
+    AlertDialog(
+      onDismissRequest = { showPickAnnualRefDialog = false },
+      title = { Text("वार्षिक संदर्भ निवडा") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          annualRefs.take(8).forEach { ref ->
+            Card(
+              onClick = {
+                annualPlanText = ref.referenceText
+                selectedGrade = ref.standard
+                if (!combinedMode) singleSubject = ref.subject
+                showPickAnnualRefDialog = false
+              },
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(modifier = Modifier.padding(12.dp)) {
+                Text(ref.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("${ref.standard} • ${ref.subject} (${ref.academicYear})", style = MaterialTheme.typography.bodySmall)
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showPickAnnualRefDialog = false }) { Text("बंद करा") }
+      },
+    )
+  }
+}
+
+@Composable
+private fun AcademicCard(
+  title: String,
+  content: @Composable () -> Unit,
+) {
+  Card(
+    shape = MaterialTheme.shapes.medium,
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      content()
+    }
+  }
+}
+
+@Composable
+private fun UploadedFileRoleCard(
+  file: UploadedRefFile,
+  onRoleChange: (ReferenceFileRole) -> Unit,
+  onRemove: () -> Unit,
+) {
+  var expanded by remember { mutableStateOf(false) }
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceVariant,
+    shape = MaterialTheme.shapes.small,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(file.fileName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("${(file.sizeBytes / 1024).coerceAtLeast(1)} KB", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      Box {
+        FilterChip(
+          selected = true,
+          onClick = { expanded = true },
+          label = { Text(file.role.marathiLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+          ReferenceFileRole.entries.forEach { role ->
+            DropdownMenuItem(
+              text = { Text(role.marathiLabel) },
+              onClick = {
+                onRoleChange(role)
+                expanded = false
+              },
+            )
+          }
+        }
+      }
+      IconButton(onClick = onRemove) {
+        Icon(Icons.Rounded.Close, contentDescription = "फाइल काढा", tint = MaterialTheme.colorScheme.error)
+      }
+    }
+  }
+}

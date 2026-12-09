@@ -1,5 +1,6 @@
 package com.example.data.model
 
+import android.net.Uri
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
@@ -19,13 +20,30 @@ enum class PlanStatus(val marathiLabel: String) {
 
 enum class ExportFileFormat(val marathiLabel: String) {
   PDF("PDF पत्रक"),
-  CSV("CSV स्प्रेडशीट");
+  CSV("CSV स्प्रेडशीट"),
+  DOC("Word (.doc)");
 
   companion object {
     fun fromRaw(raw: String?): ExportFileFormat =
       entries.firstOrNull { it.name == raw } ?: PDF
   }
 }
+
+enum class ReferenceFileRole(val marathiLabel: String, val promptHint: String) {
+  ANNUAL_PLAN("वार्षिक नियोजन", "वार्षिक नियोजन (सर्वोच्च प्राधान्य - Official Annual Plan)"),
+  TEXTBOOK_INDEX("पाठ्यपुस्तक / अनुक्रमणिका", "पाठ्यपुस्तक व अनुक्रमणिका (Textbook Index / Content)"),
+  LEARNING_OUTCOMES("अध्ययन निष्पत्ती", "अधिकृत अध्ययन निष्पत्ती (Official Learning Outcomes)"),
+  TEACHER_GUIDE("शिक्षक मार्गदर्शिका", "शिक्षक मार्गदर्शिका (Teacher Guide / Notes)");
+}
+
+data class UploadedRefFile(
+  val id: String,
+  val uri: Uri,
+  val fileName: String,
+  val mimeType: String,
+  val sizeBytes: Long,
+  val role: ReferenceFileRole = ReferenceFileRole.ANNUAL_PLAN,
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -36,6 +54,7 @@ data class UserProfile(
   val email: String = "",
   val designation: String = "उपशिक्षक",
   val schoolName: String = "",
+  val kendra: String = "",
   val udiseCode: String = "",
   val talukaDistrict: String = "",
   val academicYear: String = "२०२६-२७",
@@ -55,16 +74,35 @@ data class MonthlyPlan(
   val academicYear: String = "२०२६-२७",
   val standard: String = "इयत्ता ५ वी",
   val subject: String = "मराठी",
+  val subjectsList: List<String> = emptyList(),
+  val combinedMode: Boolean = false,
+  val schoolName: String = "",
+  val kendra: String = "",
+  val taluka: String = "",
+  val district: String = "",
   val workingDays: Long = 22L,
+  val workingDaysInfo: String = "",
+  val summaryNote: String = "",
   val status: String = PlanStatus.DRAFT.name,
   val totalEntries: Long = 0L,
   val completedEntries: Long = 0L,
   val notes: String = "",
+  val annualPlanProvided: Boolean = false,
+  val annualPlanStatus: String = "",
+  val sourcePriorityUsed: List<String> = emptyList(),
+  val discrepancies: List<String> = emptyList(),
+  val missingInfoNotices: List<String> = emptyList(),
+  val verificationChecklist: List<String> = emptyList(),
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
   val statusEnum: PlanStatus
     get() = PlanStatus.fromRaw(status)
+
+  val effectiveSubjects: List<String>
+    get() = subjectsList.ifEmpty {
+      subject.split(",").map { it.trim() }.filter { it.isNotBlank() }
+    }
 }
 
 @Keep
@@ -73,10 +111,21 @@ data class PlanEntry(
   @DocumentId val id: String = "",
   val userId: String = "",
   val planId: String = "",
+  val subjectName: String = "",
+  val lessonUnit: String = "",
+  val content: String = "",
+  val learningOutcomes: String = "",
+  val microOutcomes: String = "",
+  val teacherGuidedSession: String = "",
+  val groupWorkSession: String = "",
+  val individualPractice: String = "",
+  val materialsAndPrep: String = "",
+  val assessment: String = "",
+  val parentActivities: String = "",
+  // Legacy / compatibility fields
   val weekLabel: String = "आठवडा १",
   val unitName: String = "",
   val subUnit: String = "",
-  val learningOutcomes: String = "",
   val teachingMethod: String = "",
   val teachingAids: String = "",
   val evaluationMethod: String = "",
@@ -84,6 +133,36 @@ data class PlanEntry(
   val periodsCount: Long = 4L,
   val completed: Boolean = false,
   val orderIndex: Long = 0L,
+  @ServerTimestamp val createdAt: Timestamp? = null,
+  @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+  val displayLessonUnit: String
+    get() = lessonUnit.ifBlank { unitName }
+
+  val displayContent: String
+    get() = content.ifBlank { subUnit }
+
+  val displayMaterials: String
+    get() = materialsAndPrep.ifBlank { teachingAids }
+
+  val displayAssessment: String
+    get() = assessment.ifBlank { evaluationMethod }
+
+  val displayIndividualPractice: String
+    get() = individualPractice.ifBlank { homeworkActivity }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AnnualReference(
+  @DocumentId val id: String = "",
+  val userId: String = "",
+  val title: String = "",
+  val standard: String = "इयत्ता ५ वी",
+  val subject: String = "मराठी",
+  val academicYear: String = "२०२६-२७",
+  val referenceText: String = "",
+  val fileName: String = "",
   @ServerTimestamp val createdAt: Timestamp? = null,
   @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -114,6 +193,7 @@ data class GeneratedFileRecord(
 data class MonthOption(val index: Int, val name: String)
 
 object MarathiCurriculumDefaults {
+  // June to April (Maharashtra academic calendar)
   val academicMonths = listOf(
     MonthOption(6, "जून"),
     MonthOption(7, "जुलै"),
@@ -126,7 +206,6 @@ object MarathiCurriculumDefaults {
     MonthOption(2, "फेब्रुवारी"),
     MonthOption(3, "मार्च"),
     MonthOption(4, "एप्रिल"),
-    MonthOption(5, "मे"),
   )
 
   val standards = listOf(
@@ -138,20 +217,41 @@ object MarathiCurriculumDefaults {
     "इयत्ता ६ वी",
     "इयत्ता ७ वी",
     "इयत्ता ८ वी",
-    "इयत्ता ९ वी",
-    "इयत्ता १० वी",
   )
 
-  val subjects = listOf(
+  fun pedagogyFocusForGrade(standard: String): String = when {
+    standard.contains("१") || standard.contains("२") ->
+      "इयत्ता १–२ भर: खेळ, गाणी, गोष्टी, चित्रवाचन आणि मूर्त कृती (Play & Concrete Activities)."
+    standard.contains("३") || standard.contains("४") ->
+      "इयत्ता ३–४ भर: निरीक्षण, तुलना, संवाद आणि दैनंदिन जीवनातील उपयोजन (Observation & Application)."
+    standard.contains("५") || standard.contains("६") ->
+      "इयत्ता ५–६ भर: तर्कशुद्ध विचार, कारणमीमांसा, चर्चा आणि समस्या निराकरण (Reasoning)."
+    else ->
+      "इयत्ता ७–८ भर: सखोल विश्लेषण, प्रकल्प, चिकित्सक विचार आणि सुरक्षित प्रयोग (Analysis & Safe Experiments)."
+  }
+
+  fun subjectsForGrade(standard: String): List<String> = when {
+    standard.contains("१") || standard.contains("२") ->
+      listOf("मराठी", "गणित", "इंग्रजी", "खेळू करू शिकू")
+    standard.contains("३") || standard.contains("४") ->
+      listOf("मराठी", "गणित", "इंग्रजी", "परिसर अभ्यास - १", "परिसर अभ्यास - २", "खेळू करू शिकू")
+    standard.contains("५") ->
+      listOf("मराठी", "हिंदी", "इंग्रजी", "गणित", "परिसर अभ्यास - १", "परिसर अभ्यास - २", "कला / कार्यानुभव", "शारीरिक शिक्षण")
+    else ->
+      listOf("मराठी", "हिंदी", "इंग्रजी", "गणित", "सामान्य विज्ञान", "इतिहास व नागरिकशास्त्र", "भूगोल", "कला / कार्यानुभव", "शारीरिक शिक्षण")
+  }
+
+  val allSubjects = listOf(
     "मराठी",
     "गणित",
     "इंग्रजी",
+    "हिंदी",
     "परिसर अभ्यास - १",
     "परिसर अभ्यास - २",
     "सामान्य विज्ञान",
     "इतिहास व नागरिकशास्त्र",
     "भूगोल",
-    "हिंदी",
+    "खेळू करू शिकू",
     "कला / कार्यानुभव",
     "शारीरिक शिक्षण",
   )
@@ -162,37 +262,5 @@ object MarathiCurriculumDefaults {
     "सहाय्यक शिक्षक",
     "मुख्याध्यापक",
     "केंद्रप्रमुख",
-  )
-
-  val weekLabels = listOf(
-    "आठवडा १",
-    "आठवडा २",
-    "आठवडा ३",
-    "आठवडा ४",
-    "आठवडा ५",
-  )
-
-  val teachingMethodChips = listOf(
-    "प्रश्नोत्तर व चर्चा",
-    "प्रयोग व कृती",
-    "कथन व स्पष्टीकरण",
-    "गटकार्य व प्रकल्प",
-    "गीत व गोष्टी",
-  )
-
-  val teachingAidChips = listOf(
-    "पाठ्यपुस्तक व तक्ता",
-    "फळा व खडू",
-    "चित्रे व नकाशे",
-    "फ्लॅश कार्ड",
-    "डिजिटल व्हिडिओ",
-  )
-
-  val evaluationMethodChips = listOf(
-    "तोंडी प्रश्नोत्तरे",
-    "लेखी चाचणी",
-    "निरीक्षण व कृती",
-    "स्वाध्याय तपासणी",
-    "गट सादरीकरण",
   )
 }

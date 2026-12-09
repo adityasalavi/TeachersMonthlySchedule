@@ -2,87 +2,129 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated teacher profile for Mashik Niyojan Patrak.",
+      "description": "Authenticated teacher profile for Smart Monthly Planner AI.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
-        "fullName": { "type": "string", "description": "Teacher full name in Marathi or English." },
-        "email": { "type": "string", "description": "Teacher email address." },
-        "designation": { "type": "string", "description": "Teacher designation (पदनाम)." },
-        "schoolName": { "type": "string", "description": "School name (शाळेचे नाव)." },
-        "udiseCode": { "type": "string", "description": "School UDISE code." },
-        "talukaDistrict": { "type": "string", "description": "Taluka and District (तालुका / जिल्हा)." },
-        "academicYear": { "type": "string", "description": "Default academic year (शैक्षणिक वर्ष)." },
-        "defaultClasses": { "type": "string", "description": "Classes taught by the teacher." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "designation": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "kendra": { "type": "string" },
+        "udiseCode": { "type": "string" },
+        "talukaDistrict": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "defaultClasses": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "fullName", "email", "createdAt", "updatedAt"]
     },
     "MonthlyPlan": {
       "title": "MonthlyPlan",
-      "description": "Monthly teaching plan document (मासिक नियोजन पत्रक) per class and subject.",
+      "description": "Monthly teaching plan (मासिक नियोजन पत्रक) supporting single/combined subjects and Quality Report.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
-        "title": { "type": "string", "description": "Plan title." },
-        "monthIndex": { "type": "integer", "description": "Month number (1-12)." },
-        "monthName": { "type": "string", "description": "Marathi month name." },
-        "academicYear": { "type": "string", "description": "Academic year label." },
-        "standard": { "type": "string", "description": "Class/Standard (इयत्ता)." },
-        "subject": { "type": "string", "description": "Subject (विषय)." },
-        "workingDays": { "type": "integer", "description": "School working days in month." },
-        "status": { "type": "string", "enum": ["DRAFT", "IN_PROGRESS", "COMPLETED"], "description": "Plan completion status." },
-        "totalEntries": { "type": "integer", "description": "Total lesson/week rows." },
-        "completedEntries": { "type": "integer", "description": "Completed lesson/week rows." },
-        "notes": { "type": "string", "description": "Additional monthly remarks." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "monthIndex": { "type": "integer" },
+        "monthName": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "standard": { "type": "string" },
+        "subject": { "type": "string" },
+        "subjectsList": { "type": "array", "items": { "type": "string" } },
+        "combinedMode": { "type": "boolean" },
+        "schoolName": { "type": "string" },
+        "kendra": { "type": "string" },
+        "taluka": { "type": "string" },
+        "district": { "type": "string" },
+        "workingDays": { "type": "integer" },
+        "workingDaysInfo": { "type": "string" },
+        "summaryNote": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT", "IN_PROGRESS", "COMPLETED"] },
+        "totalEntries": { "type": "integer" },
+        "completedEntries": { "type": "integer" },
+        "notes": { "type": "string" },
+        "annualPlanProvided": { "type": "boolean" },
+        "annualPlanStatus": { "type": "string" },
+        "sourcePriorityUsed": { "type": "array", "items": { "type": "string" } },
+        "discrepancies": { "type": "array", "items": { "type": "string" } },
+        "missingInfoNotices": { "type": "array", "items": { "type": "string" } },
+        "verificationChecklist": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "monthIndex", "monthName", "academicYear", "standard", "subject", "workingDays", "status", "totalEntries", "completedEntries", "createdAt", "updatedAt"]
     },
     "PlanEntry": {
       "title": "PlanEntry",
-      "description": "Weekly or unit-level lesson row inside a MonthlyPlan.",
+      "description": "Ten-column register row (१० स्तंभी तक्ता) inside a MonthlyPlan.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
-        "planId": { "type": "string", "description": "Parent MonthlyPlan document ID." },
-        "weekLabel": { "type": "string", "description": "Week label (आठवडा)." },
-        "unitName": { "type": "string", "description": "Lesson or unit name (घटक / पाठ)." },
-        "subUnit": { "type": "string", "description": "Sub-unit details (उपघटक)." },
-        "learningOutcomes": { "type": "string", "description": "Learning outcomes (अध्ययन निष्पत्ती)." },
-        "teachingMethod": { "type": "string", "description": "Teaching methodology (अध्यापन पद्धती)." },
-        "teachingAids": { "type": "string", "description": "Teaching aids (शैक्षणिक साहित्य)." },
-        "evaluationMethod": { "type": "string", "description": "Evaluation technique (मूल्यमापन)." },
-        "homeworkActivity": { "type": "string", "description": "Homework/activity (स्वाध्याय / उपक्रम)." },
-        "periodsCount": { "type": "integer", "description": "Number of periods (तासिका)." },
-        "completed": { "type": "boolean", "description": "Whether the unit is completed." },
-        "orderIndex": { "type": "integer", "description": "Display sort order." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+        "userId": { "type": "string" },
+        "planId": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "lessonUnit": { "type": "string" },
+        "content": { "type": "string" },
+        "learningOutcomes": { "type": "string" },
+        "microOutcomes": { "type": "string" },
+        "teacherGuidedSession": { "type": "string" },
+        "groupWorkSession": { "type": "string" },
+        "individualPractice": { "type": "string" },
+        "materialsAndPrep": { "type": "string" },
+        "assessment": { "type": "string" },
+        "parentActivities": { "type": "string" },
+        "weekLabel": { "type": "string" },
+        "unitName": { "type": "string" },
+        "subUnit": { "type": "string" },
+        "teachingMethod": { "type": "string" },
+        "teachingAids": { "type": "string" },
+        "evaluationMethod": { "type": "string" },
+        "homeworkActivity": { "type": "string" },
+        "periodsCount": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "orderIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "planId", "weekLabel", "unitName", "periodsCount", "completed", "orderIndex", "createdAt", "updatedAt"]
+      "required": ["userId", "planId", "unitName", "periodsCount", "completed", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "AnnualReference": {
+      "title": "AnnualReference",
+      "description": "Reusable annual reference text saved by grade and subject.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "standard": { "type": "string" },
+        "subject": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "referenceText": { "type": "string" },
+        "fileName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "standard", "subject", "academicYear", "referenceText", "createdAt", "updatedAt"]
     },
     "GeneratedFileRecord": {
       "title": "GeneratedFileRecord",
-      "description": "Cloud-synced record of a generated PDF or CSV Mashik Niyojan Patrak file accessible from mobile and web.",
+      "description": "Cloud-synced record of exported PDF, CSV, or DOC Mashik Niyojan Patrak files.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
-        "planId": { "type": "string", "description": "Source MonthlyPlan ID." },
-        "title": { "type": "string", "description": "Generated file display name." },
-        "fileFormat": { "type": "string", "enum": ["PDF", "CSV"], "description": "Exported format." },
-        "monthName": { "type": "string", "description": "Marathi month name." },
-        "academicYear": { "type": "string", "description": "Academic year." },
-        "standard": { "type": "string", "description": "Class/Standard." },
-        "subject": { "type": "string", "description": "Subject." },
-        "schoolName": { "type": "string", "description": "School name snapshot." },
-        "teacherName": { "type": "string", "description": "Teacher name snapshot." },
-        "rowCount": { "type": "integer", "description": "Number of entries included." },
-        "csvContent": { "type": "string", "description": "Structured CSV snapshot for cross-device download/re-render." },
-        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
-        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+        "userId": { "type": "string" },
+        "planId": { "type": "string" },
+        "title": { "type": "string" },
+        "fileFormat": { "type": "string", "enum": ["PDF", "CSV", "DOC"] },
+        "monthName": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "standard": { "type": "string" },
+        "subject": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "rowCount": { "type": "integer" },
+        "csvContent": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "planId", "title", "fileFormat", "monthName", "academicYear", "standard", "subject", "rowCount", "csvContent", "createdAt", "updatedAt"]
     }
@@ -90,19 +132,23 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private teacher profile document keyed by Firebase Auth UID."
+      "description": "Private teacher profile keyed by Firebase Auth UID."
     },
     "/users/{userId}/monthly_plans/{planId}": {
       "schema": { "$ref": "#/entities/MonthlyPlan" },
-      "description": "Teacher's monthly planning sheets."
+      "description": "Monthly planning sheets."
     },
     "/users/{userId}/monthly_plans/{planId}/entries/{entryId}": {
       "schema": { "$ref": "#/entities/PlanEntry" },
-      "description": "Lesson/week rows belonging to a monthly planning sheet."
+      "description": "Ten-column register rows inside a monthly planning sheet."
+    },
+    "/users/{userId}/annual_references/{refId}": {
+      "schema": { "$ref": "#/entities/AnnualReference" },
+      "description": "Reusable annual references saved by grade and subject."
     },
     "/users/{userId}/generated_files/{fileId}": {
       "schema": { "$ref": "#/entities/GeneratedFileRecord" },
-      "description": "Cloud-synced archive of exported PDF and CSV Patrak files."
+      "description": "Cloud-synced exported Patrak archive."
     }
   }
 }

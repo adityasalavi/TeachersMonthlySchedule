@@ -8,11 +8,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val TiroMarathiFontFamily = FontFamily(
-  Font(R.font.tiro_devanagari_marathi, FontWeight.Normal),
-  Font(R.font.tiro_devanagari_marathi, FontWeight.Bold),
-)
-
 val NotoDevanagariFontFamily = FontFamily(
   Font(R.font.noto_sans_devanagari, FontWeight.Normal),
   Font(R.font.noto_sans_devanagari, FontWeight.Medium),
@@ -20,54 +15,67 @@ val NotoDevanagariFontFamily = FontFamily(
   Font(R.font.noto_sans_devanagari, FontWeight.Bold),
 )
 
+val PlusJakartaFontFamily = FontFamily(
+  Font(R.font.plus_jakarta_sans, FontWeight.Normal),
+  Font(R.font.plus_jakarta_sans, FontWeight.Medium),
+  Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
+  Font(R.font.plus_jakarta_sans, FontWeight.Bold),
+)
+
+val IbmPlexMonoFontFamily = FontFamily(
+  Font(R.font.ibm_plex_mono, FontWeight.Normal),
+  Font(R.font.ibm_plex_mono, FontWeight.Medium),
+  Font(R.font.ibm_plex_mono, FontWeight.Bold),
+)
+
 val Typography = Typography(
   displaySmall = TextStyle(
-    fontFamily = TiroMarathiFontFamily,
+    fontFamily = NotoDevanagariFontFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 30.sp,
-    lineHeight = 38.sp,
+    fontSize = 28.sp,
+    lineHeight = 36.sp,
   ),
   headlineMedium = TextStyle(
-    fontFamily = TiroMarathiFontFamily,
+    fontFamily = NotoDevanagariFontFamily,
     fontWeight = FontWeight.Bold,
-    fontSize = 24.sp,
-    lineHeight = 32.sp,
+    fontSize = 22.sp,
+    lineHeight = 30.sp,
   ),
   headlineSmall = TextStyle(
-    fontFamily = TiroMarathiFontFamily,
-    fontWeight = FontWeight.Bold,
-    fontSize = 20.sp,
-    lineHeight = 28.sp,
-  ),
-  titleLarge = TextStyle(
     fontFamily = NotoDevanagariFontFamily,
     fontWeight = FontWeight.Bold,
     fontSize = 19.sp,
     lineHeight = 26.sp,
   ),
+  titleLarge = TextStyle(
+    fontFamily = NotoDevanagariFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 18.sp,
+    lineHeight = 25.sp,
+  ),
   titleMedium = TextStyle(
     fontFamily = NotoDevanagariFontFamily,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 16.sp,
-    lineHeight = 22.sp,
+    fontSize = 15.sp,
+    lineHeight = 21.sp,
   ),
   titleSmall = TextStyle(
     fontFamily = NotoDevanagariFontFamily,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 14.sp,
-    lineHeight = 20.sp,
+    fontSize = 13.5.sp,
+    lineHeight = 19.sp,
   ),
   bodyLarge = TextStyle(
     fontFamily = NotoDevanagariFontFamily,
     fontWeight = FontWeight.Normal,
-    fontSize = 15.sp,
-    lineHeight = 22.sp,
+    fontSize = 14.5.sp,
+    lineHeight = 21.sp,
   ),
   bodyMedium = TextStyle(
     fontFamily = NotoDevanagariFontFamily,
     fontWeight = FontWeight.Normal,
-    fontSize = 14.sp,
-    lineHeight = 20.sp,
+    fontSize = 13.5.sp,
+    lineHeight = 19.sp,
   ),
   bodySmall = TextStyle(
     fontFamily = NotoDevanagariFontFamily,
@@ -78,8 +86,8 @@ val Typography = Typography(
   labelLarge = TextStyle(
     fontFamily = NotoDevanagariFontFamily,
     fontWeight = FontWeight.SemiBold,
-    fontSize = 14.sp,
-    lineHeight = 20.sp,
+    fontSize = 13.5.sp,
+    lineHeight = 19.sp,
   ),
   labelMedium = TextStyle(
     fontFamily = NotoDevanagariFontFamily,

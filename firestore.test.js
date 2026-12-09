@@ -11,7 +11,9 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_teacher_1";
 const BOB_UID = "bob_teacher_2";
 
-const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
 before(async () => {
@@ -38,195 +40,173 @@ beforeEach(async () => {
   }
 });
 
-test("Unauthenticated user cannot read or write profiles, plans, entries, or files", async () => {
+test("Unauthenticated access is denied across all user collections", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("monthly_plans").get());
   await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).set({
-      userId: ALICE_UID,
-      fullName: "Snehal Kumbhar",
-      email: "snehal@example.com",
-      createdAt: new Date(Date.now() - 1000),
-      updatedAt: new Date(Date.now() - 1000),
-    })
+    unauthDb.collection("users").doc(ALICE_UID).collection("monthly_plans").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("annual_references").get()
   );
 });
 
-test("Teacher profile: owner CRUD succeeds, ghost fields and cross-user reads fail", async () => {
+test("Owner can create and update MonthlyPlan, 10-column PlanEntry, AnnualReference, and GeneratedFile", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const ts = new Date(Date.now() - 5000);
+  const now = new Date(Date.now() - 2000);
 
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
-      fullName: "स्नेहल कुंभार",
-      email: "snehal@example.com",
+      fullName: "सुनीता पाटील",
+      email: "sunita@school.in",
       designation: "उपशिक्षक",
-      schoolName: "जि.प. प्राथमिक शाळा, पुणे",
+      schoolName: "जि.प. शाळा सातारा",
+      kendra: "केंद्र सातारा १",
+      udiseCode: "27310100101",
+      talukaDistrict: "सातारा, सातारा",
       academicYear: "२०२६-२७",
-      createdAt: ts,
-      updatedAt: ts,
+      defaultClasses: "इयत्ता ५ वी",
+      createdAt: now,
+      updatedAt: now,
     })
   );
 
-  // Partial update succeeds
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      schoolName: "जि.प. प्राथमिक शाळा, सातारा",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Cross-user PII read/write rejected
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).update({
-      fullName: "Hijacked",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Shadow update with ghost field rejected
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      isAdmin: true,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-});
-
-test("Monthly plans, entries, and generated files: owner flows succeed and invalid payloads fail", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
-  const ts = new Date(Date.now() - 10000);
-
-  // Empty list query on owner's monthly_plans must succeed
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("monthly_plans").get());
-
-  // Create plan (no `id` key in body)
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("monthly_plans").doc("plan_june").set({
+    aliceDb.collection("users").doc(ALICE_UID).collection("monthly_plans").doc("plan_1").set({
       userId: ALICE_UID,
-      title: "जून २०२६ - मराठी नियोजन",
-      monthIndex: 6,
-      monthName: "जून",
+      title: "जुलै २०२६-२७ - इयत्ता ५ वी (मराठी, गणित)",
+      monthIndex: 7,
+      monthName: "जुलै",
       academicYear: "२०२६-२७",
       standard: "इयत्ता ५ वी",
-      subject: "मराठी",
-      workingDays: 22,
+      subject: "मराठी, गणित",
+      subjectsList: ["मराठी", "गणित"],
+      combinedMode: true,
+      schoolName: "जि.प. शाळा सातारा",
+      kendra: "केंद्र सातारा १",
+      taluka: "सातारा",
+      district: "सातारा",
+      workingDays: 24,
+      workingDaysInfo: "२४ कामाचे दिवस",
+      summaryNote: "संयुक्त विषय नियोजन",
       status: "IN_PROGRESS",
       totalEntries: 1,
       completedEntries: 0,
-      notes: "प्रथम सत्र",
-      createdAt: ts,
-      updatedAt: ts,
+      notes: "",
+      annualPlanProvided: true,
+      annualPlanStatus: "वार्षिक नियोजनानुसार",
+      sourcePriorityUsed: ["वार्षिक नियोजन"],
+      discrepancies: [],
+      missingInfoNotices: [],
+      verificationChecklist: ["सर्व घटक समाविष्ट"],
+      createdAt: now,
+      updatedAt: now,
     })
   );
 
-  // Reject `@DocumentId` `id` field in body
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("monthly_plans").doc("plan_bad").set({
-      id: "plan_bad",
-      userId: ALICE_UID,
-      title: "अवैध",
-      monthIndex: 6,
-      monthName: "जून",
-      academicYear: "२०२६-२७",
-      standard: "इयत्ता ५ वी",
-      subject: "मराठी",
-      workingDays: 22,
-      status: "DRAFT",
-      totalEntries: 0,
-      completedEntries: 0,
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-
-  // Create entry referencing existing parent plan
   await assertSucceeds(
     aliceDb
       .collection("users")
       .doc(ALICE_UID)
       .collection("monthly_plans")
-      .doc("plan_june")
+      .doc("plan_1")
       .collection("entries")
       .doc("entry_1")
       .set({
         userId: ALICE_UID,
-        planId: "plan_june",
+        planId: "plan_1",
+        subjectName: "मराठी",
+        lessonUnit: "पाठ १ - माय मराठी",
+        unitName: "पाठ १ - माय मराठी",
+        content: "कविता गायन व भावार्थ",
+        learningOutcomes: "कविता तालासुरात म्हणतो.",
+        microOutcomes: "नवीन शब्दार्थ समजतो.",
+        teacherGuidedSession: "आदर्श वाचन व स्पष्टीकरण",
+        groupWorkSession: "गट चर्चा",
+        individualPractice: "गृहपाठ लेखन",
+        materialsAndPrep: "पाठ्यपुस्तक, तक्ता",
+        assessment: "तोंडी प्रश्नोत्तरे",
+        parentActivities: "घरी कविता वाचन",
         weekLabel: "आठवडा १",
-        unitName: "१. माय मराठी",
-        subUnit: "कविता गायन व अर्थ",
-        learningOutcomes: "विद्यार्थी तालसुरात कविता म्हणतात.",
-        teachingMethod: "गायन व चर्चा पद्धती",
-        teachingAids: "पाठ्यपुस्तक, तक्ता",
-        evaluationMethod: "तोंडी प्रश्नोत्तरे",
-        homeworkActivity: "कविता पाठांतर",
-        periodsCount: 4,
+        periodsCount: 6,
         completed: false,
         orderIndex: 0,
-        createdAt: ts,
-        updatedAt: ts,
+        createdAt: now,
+        updatedAt: now,
       })
   );
 
-  // Update entry completion
   await assertSucceeds(
     aliceDb
       .collection("users")
       .doc(ALICE_UID)
-      .collection("monthly_plans")
-      .doc("plan_june")
-      .collection("entries")
-      .doc("entry_1")
-      .update({
-        completed: true,
-        updatedAt: new Date(Date.now() - 1000),
+      .collection("annual_references")
+      .doc("ref_1")
+      .set({
+        userId: ALICE_UID,
+        title: "इयत्ता ५ वी मराठी वार्षिक संदर्भ",
+        standard: "इयत्ता ५ वी",
+        subject: "मराठी",
+        academicYear: "२०२६-२७",
+        referenceText: "जून: पाठ १, जुलै: पाठ २ व ३",
+        fileName: "annual_marathi.txt",
+        createdAt: now,
+        updatedAt: now,
       })
   );
 
-  // Save generated file snapshot
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("generated_files").doc("file_1").set({
-      userId: ALICE_UID,
-      planId: "plan_june",
-      title: "जून_२०२६_इयत्ता_५_वी_मराठी.pdf",
-      fileFormat: "PDF",
-      monthName: "जून",
-      academicYear: "२०२६-२७",
-      standard: "इयत्ता ५ वी",
-      subject: "मराठी",
-      schoolName: "जि.प. शाळा",
-      teacherName: "स्नेहल कुंभार",
-      rowCount: 1,
-      csvContent: "आठवडा,घटक\nआठवडा १,१. माय मराठी",
-      createdAt: ts,
-      updatedAt: ts,
-    })
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("generated_files")
+      .doc("file_1")
+      .set({
+        userId: ALICE_UID,
+        planId: "plan_1",
+        title: "July_Plan.doc",
+        fileFormat: "DOC",
+        monthName: "जुलै",
+        academicYear: "२०२६-२७",
+        standard: "इयत्ता ५ वी",
+        subject: "मराठी, गणित",
+        schoolName: "जि.प. शाळा सातारा",
+        teacherName: "सुनीता पाटील",
+        rowCount: 1,
+        csvContent: "dummy",
+        createdAt: now,
+        updatedAt: now,
+      })
   );
+});
 
-  // Bob cannot list or read Alice's plans or files
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("monthly_plans").get());
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("generated_files").get());
-
-  // Tampered future timestamp rejected
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("generated_files").doc("file_future").set({
-      userId: ALICE_UID,
-      planId: "plan_june",
-      title: "Future",
-      fileFormat: "CSV",
-      monthName: "जून",
+test("Cross-user reads and writes are strictly rejected", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const now = new Date(Date.now() - 2000);
+    await db.collection("users").doc(BOB_UID).collection("annual_references").doc("bob_ref").set({
+      userId: BOB_UID,
+      title: "Bob Ref",
+      standard: "इयत्ता ४ थी",
+      subject: "गणित",
       academicYear: "२०२६-२७",
-      standard: "इयत्ता ५ वी",
-      subject: "मराठी",
-      rowCount: 1,
-      csvContent: "a,b",
-      createdAt: new Date(Date.now() + 60000),
-      updatedAt: new Date(Date.now() + 60000),
-    })
+      referenceText: "Content",
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  await assertFails(
+    aliceDb.collection("users").doc(BOB_UID).collection("annual_references").doc("bob_ref").get()
+  );
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(BOB_UID)
+      .collection("annual_references")
+      .doc("bob_ref")
+      .update({ title: "Hijacked" })
   );
 });

@@ -69,6 +69,7 @@ fun ProfileScreen(
     email: String,
     designation: String,
     schoolName: String,
+    kendra: String,
     udiseCode: String,
     talukaDistrict: String,
     academicYear: String,
@@ -90,6 +91,9 @@ fun ProfileScreen(
   var schoolName by remember(loadedProfile) {
     mutableStateOf(loadedProfile?.schoolName.orEmpty())
   }
+  var kendra by remember(loadedProfile) {
+    mutableStateOf(loadedProfile?.kendra.orEmpty())
+  }
   var udiseCode by remember(loadedProfile) {
     mutableStateOf(loadedProfile?.udiseCode.orEmpty())
   }
@@ -109,6 +113,7 @@ fun ProfileScreen(
       if (loadedProfile.email.isNotBlank()) email = loadedProfile.email
       if (loadedProfile.designation.isNotBlank()) designation = loadedProfile.designation
       schoolName = loadedProfile.schoolName
+      kendra = loadedProfile.kendra
       udiseCode = loadedProfile.udiseCode
       talukaDistrict = loadedProfile.talukaDistrict
       if (loadedProfile.academicYear.isNotBlank()) academicYear = loadedProfile.academicYear
@@ -292,6 +297,18 @@ fun ProfileScreen(
               .testTag("profile_school_input"),
           )
 
+          OutlinedTextField(
+            value = kendra,
+            onValueChange = { if (it.length <= 100) kendra = it },
+            label = { Text("केंद्र (Kendra)") },
+            placeholder = { Text("उदा. केंद्र शाळा ...") },
+            leadingIcon = { Icon(Icons.Rounded.LocationOn, contentDescription = null) },
+            singleLine = true,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("profile_kendra_input"),
+          )
+
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -346,6 +363,7 @@ fun ProfileScreen(
                 email,
                 designation,
                 schoolName,
+                kendra,
                 udiseCode,
                 talukaDistrict,
                 academicYear,

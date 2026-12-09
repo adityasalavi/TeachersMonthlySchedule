@@ -5,20 +5,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,214 +21,44 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.firebase.PlanDraftEntryInput
 import com.example.data.model.MarathiCurriculumDefaults
 import com.example.data.model.MonthlyPlan
 import com.example.data.model.PlanEntry
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun CreateOrEditPlanDialog(
-  existingPlan: MonthlyPlan?,
-  defaultAcademicYear: String,
+fun InlineCellEditDialog(
+  title: String,
+  initialValue: String,
   isBusy: Boolean,
   onDismiss: () -> Unit,
-  onConfirm: (
-    title: String,
-    monthIndex: Int,
-    monthName: String,
-    academicYear: String,
-    standard: String,
-    subject: String,
-    workingDays: Int,
-    notes: String,
-  ) -> Unit,
+  onSave: (String) -> Unit,
 ) {
-  val initialMonth = existingPlan?.let {
-    MarathiCurriculumDefaults.academicMonths.firstOrNull { m -> m.name == it.monthName }
-  } ?: MarathiCurriculumDefaults.academicMonths.first()
-
-  var selectedMonth by remember { mutableStateOf(initialMonth) }
-  var selectedStandard by remember {
-    mutableStateOf(existingPlan?.standard ?: MarathiCurriculumDefaults.standards[4])
-  }
-  var selectedSubject by remember {
-    mutableStateOf(existingPlan?.subject ?: MarathiCurriculumDefaults.subjects.first())
-  }
-  var customSubject by remember { mutableStateOf("") }
-  var academicYear by remember {
-    mutableStateOf(existingPlan?.academicYear ?: defaultAcademicYear.ifBlank { "२०२६-२७" })
-  }
-  var workingDaysText by remember {
-    mutableStateOf((existingPlan?.workingDays ?: 22L).toString())
-  }
-  var title by remember {
-    mutableStateOf(existingPlan?.title ?: "")
-  }
-  var notes by remember {
-    mutableStateOf(existingPlan?.notes ?: "")
-  }
-
-  val effectiveSubject = customSubject.trim().ifBlank { selectedSubject }
-  val suggestedTitle = "${selectedMonth.name} $academicYear - $selectedStandard ($effectiveSubject)"
-
+  var value by remember { mutableStateOf(initialValue) }
   AlertDialog(
     onDismissRequest = { if (!isBusy) onDismiss() },
-    title = {
-      Text(
-        text = if (existingPlan == null) "नवीन मासिक नियोजन" else "नियोजन तपशील संपादित करा",
-        style = MaterialTheme.typography.headlineSmall,
+    title = { Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
+    text = {
+      OutlinedTextField(
+        value = value,
+        onValueChange = { if (it.length <= 1200) value = it },
+        minLines = 3,
+        maxLines = 8,
+        modifier = Modifier.fillMaxWidth().testTag("inline_cell_input"),
       )
     },
-    text = {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Text(
-          text = "महिना निवडा",
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
-        )
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          MarathiCurriculumDefaults.academicMonths.forEach { month ->
-            FilterChip(
-              selected = selectedMonth.index == month.index,
-              onClick = { selectedMonth = month },
-              label = { Text(month.name, style = MaterialTheme.typography.labelMedium) },
-            )
-          }
-        }
-
-        Text(
-          text = "इयत्ता निवडा",
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
-        )
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          MarathiCurriculumDefaults.standards.forEach { std ->
-            FilterChip(
-              selected = selectedStandard == std,
-              onClick = { selectedStandard = std },
-              label = { Text(std, style = MaterialTheme.typography.labelMedium) },
-            )
-          }
-        }
-
-        Text(
-          text = "विषय निवडा",
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
-        )
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          MarathiCurriculumDefaults.subjects.forEach { subj ->
-            FilterChip(
-              selected = selectedSubject == subj && customSubject.isBlank(),
-              onClick = {
-                selectedSubject = subj
-                customSubject = ""
-              },
-              label = { Text(subj, style = MaterialTheme.typography.labelMedium) },
-            )
-          }
-        }
-
-        OutlinedTextField(
-          value = customSubject,
-          onValueChange = { if (it.length <= 80) customSubject = it },
-          label = { Text("किंवा वेगळा विषय लिहा (ऐच्छिक)") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          OutlinedTextField(
-            value = academicYear,
-            onValueChange = { if (it.length <= 30) academicYear = it },
-            label = { Text("शैक्षणिक वर्ष") },
-            singleLine = true,
-            modifier = Modifier.weight(1.2f),
-          )
-          OutlinedTextField(
-            value = workingDaysText,
-            onValueChange = { input ->
-              if (input.all { it.isDigit() } && input.length <= 2) {
-                workingDaysText = input
-              }
-            },
-            label = { Text("कामाचे दिवस") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-          )
-        }
-
-        OutlinedTextField(
-          value = title,
-          onValueChange = { if (it.length <= 150) title = it },
-          label = { Text("पत्रकाचे शीर्षक (ऐच्छिक)") },
-          placeholder = { Text(suggestedTitle) },
-          singleLine = true,
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("plan_title_input"),
-        )
-
-        OutlinedTextField(
-          value = notes,
-          onValueChange = { if (it.length <= 1000) notes = it },
-          label = { Text("विशेष सूचना / संदर्भ (ऐच्छिक)") },
-          minLines = 2,
-          maxLines = 3,
-          modifier = Modifier.fillMaxWidth(),
-        )
-      }
-    },
     confirmButton = {
-      Button(
-        onClick = {
-          val days = (workingDaysText.toIntOrNull() ?: 22).coerceIn(0, 31)
-          val finalTitle = title.trim().ifBlank { suggestedTitle }.take(150)
-          onConfirm(
-            finalTitle,
-            selectedMonth.index,
-            selectedMonth.name,
-            academicYear.trim().ifBlank { "२०२६-२७" },
-            selectedStandard,
-            effectiveSubject,
-            days,
-            notes,
-          )
-        },
-        enabled = !isBusy,
-        modifier = Modifier.testTag("confirm_save_plan_button"),
-      ) {
-        Text(if (existingPlan == null) "तयार करा" else "जतन करा")
+      Button(onClick = { onSave(value) }, enabled = !isBusy, modifier = Modifier.testTag("inline_cell_save_button")) {
+        Text("जतन करा")
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss, enabled = !isBusy) {
-        Text("रद्द करा")
-      }
+      TextButton(onClick = onDismiss, enabled = !isBusy) { Text("रद्द करा") }
     },
   )
 }
@@ -242,228 +67,182 @@ fun CreateOrEditPlanDialog(
 @Composable
 fun CreateOrEditEntryDialog(
   existingEntry: PlanEntry?,
+  defaultSubject: String,
+  availableSubjects: List<String>,
   isBusy: Boolean,
   onDismiss: () -> Unit,
-  onConfirm: (
-    weekLabel: String,
-    unitName: String,
-    subUnit: String,
-    learningOutcomes: String,
-    teachingMethod: String,
-    teachingAids: String,
-    evaluationMethod: String,
-    homeworkActivity: String,
-    periodsCount: Int,
-    completed: Boolean,
-  ) -> Unit,
+  onConfirm: (PlanDraftEntryInput) -> Unit,
 ) {
-  var weekLabel by remember { mutableStateOf(existingEntry?.weekLabel ?: "आठवडा १") }
-  var unitName by remember { mutableStateOf(existingEntry?.unitName ?: "") }
-  var subUnit by remember { mutableStateOf(existingEntry?.subUnit ?: "") }
+  var subjectName by remember { mutableStateOf(existingEntry?.subjectName?.ifBlank { defaultSubject } ?: defaultSubject) }
+  var lessonUnit by remember { mutableStateOf(existingEntry?.displayLessonUnit ?: "") }
+  var content by remember { mutableStateOf(existingEntry?.displayContent ?: "") }
   var learningOutcomes by remember { mutableStateOf(existingEntry?.learningOutcomes ?: "") }
-  var teachingMethod by remember { mutableStateOf(existingEntry?.teachingMethod ?: "") }
-  var teachingAids by remember { mutableStateOf(existingEntry?.teachingAids ?: "") }
-  var evaluationMethod by remember { mutableStateOf(existingEntry?.evaluationMethod ?: "") }
-  var homeworkActivity by remember { mutableStateOf(existingEntry?.homeworkActivity ?: "") }
-  var periodsText by remember { mutableStateOf((existingEntry?.periodsCount ?: 4L).toString()) }
-  var completed by remember { mutableStateOf(existingEntry?.completed ?: false) }
+  var microOutcomes by remember { mutableStateOf(existingEntry?.microOutcomes ?: "") }
+  var teacherGuided by remember { mutableStateOf(existingEntry?.teacherGuidedSession?.ifBlank { existingEntry.teachingMethod } ?: "") }
+  var groupWork by remember { mutableStateOf(existingEntry?.groupWorkSession ?: "") }
+  var individualPractice by remember { mutableStateOf(existingEntry?.displayIndividualPractice ?: "") }
+  var materialsPrep by remember { mutableStateOf(existingEntry?.displayMaterials ?: "") }
+  var assessment by remember { mutableStateOf(existingEntry?.displayAssessment ?: "") }
+  var parentActivities by remember { mutableStateOf(existingEntry?.parentActivities ?: "") }
   var unitError by remember { mutableStateOf<String?>(null) }
 
   AlertDialog(
     onDismissRequest = { if (!isBusy) onDismiss() },
     title = {
       Text(
-        text = if (existingEntry == null) "नवीन घटक / आठवडा जोडा" else "घटक तपशील संपादित करा",
-        style = MaterialTheme.typography.headlineSmall,
+        text = if (existingEntry == null) "नवीन १० स्तंभी ओळ जोडा" else "घटक तपशील संपादित करा",
+        style = MaterialTheme.typography.titleLarge,
       )
     },
     text = {
       Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text(
-          text = "आठवडा निवडा",
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
-        )
-        FlowRow(
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          MarathiCurriculumDefaults.weekLabels.forEach { wk ->
-            FilterChip(
-              selected = weekLabel == wk,
-              onClick = { weekLabel = wk },
-              label = { Text(wk, style = MaterialTheme.typography.labelMedium) },
-            )
+        if (availableSubjects.isNotEmpty()) {
+          Text("विषय", style = MaterialTheme.typography.labelMedium)
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            availableSubjects.forEach { subj ->
+              FilterChip(selected = subjectName == subj, onClick = { subjectName = subj }, label = { Text(subj, style = MaterialTheme.typography.labelSmall) })
+            }
           }
         }
-
         OutlinedTextField(
-          value = unitName,
-          onValueChange = {
-            if (it.length <= 200) unitName = it
-            if (it.isNotBlank()) unitError = null
-          },
-          label = { Text("घटक / पाठाचे नाव *") },
-          placeholder = { Text("उदा. पाठ १ - माय मराठी") },
+          value = lessonUnit,
+          onValueChange = { if (it.length <= 200) lessonUnit = it; if (it.isNotBlank()) unitError = null },
+          label = { Text("१. घटक / पाठाचे नाव *") },
           isError = unitError != null,
           supportingText = unitError?.let { err -> { Text(err) } },
-          singleLine = true,
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("entry_unit_input"),
+          modifier = Modifier.fillMaxWidth().testTag("entry_unit_input"),
         )
-
-        OutlinedTextField(
-          value = subUnit,
-          onValueChange = { if (it.length <= 300) subUnit = it },
-          label = { Text("उपघटक") },
-          placeholder = { Text("उदा. कविता गायन, शब्दार्थ व प्रश्नोत्तरे") },
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("entry_subunit_input"),
-        )
-
-        OutlinedTextField(
-          value = learningOutcomes,
-          onValueChange = { if (it.length <= 600) learningOutcomes = it },
-          label = { Text("अध्ययन निष्पत्ती (Learning Outcomes)") },
-          minLines = 2,
-          maxLines = 3,
-          modifier = Modifier
-            .fillMaxWidth()
-            .testTag("entry_outcomes_input"),
-        )
-
-        OutlinedTextField(
-          value = teachingMethod,
-          onValueChange = { if (it.length <= 300) teachingMethod = it },
-          label = { Text("अध्यापन पद्धती") },
-          modifier = Modifier.fillMaxWidth(),
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          MarathiCurriculumDefaults.teachingMethodChips.forEach { chip ->
-            SuggestionChip(
-              onClick = {
-                teachingMethod = if (teachingMethod.isBlank()) chip
-                else if (!teachingMethod.contains(chip)) "$teachingMethod, $chip" else teachingMethod
-              },
-              label = { Text(chip, style = MaterialTheme.typography.labelSmall) },
-            )
-          }
-        }
-
-        OutlinedTextField(
-          value = teachingAids,
-          onValueChange = { if (it.length <= 300) teachingAids = it },
-          label = { Text("शैक्षणिक साहित्य") },
-          modifier = Modifier.fillMaxWidth(),
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          MarathiCurriculumDefaults.teachingAidChips.forEach { chip ->
-            SuggestionChip(
-              onClick = {
-                teachingAids = if (teachingAids.isBlank()) chip
-                else if (!teachingAids.contains(chip)) "$teachingAids, $chip" else teachingAids
-              },
-              label = { Text(chip, style = MaterialTheme.typography.labelSmall) },
-            )
-          }
-        }
-
-        OutlinedTextField(
-          value = evaluationMethod,
-          onValueChange = { if (it.length <= 300) evaluationMethod = it },
-          label = { Text("मूल्यमापन पद्धती") },
-          modifier = Modifier.fillMaxWidth(),
-        )
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          MarathiCurriculumDefaults.evaluationMethodChips.forEach { chip ->
-            SuggestionChip(
-              onClick = {
-                evaluationMethod = if (evaluationMethod.isBlank()) chip
-                else if (!evaluationMethod.contains(chip)) "$evaluationMethod, $chip" else evaluationMethod
-              },
-              label = { Text(chip, style = MaterialTheme.typography.labelSmall) },
-            )
-          }
-        }
-
-        OutlinedTextField(
-          value = homeworkActivity,
-          onValueChange = { if (it.length <= 400) homeworkActivity = it },
-          label = { Text("स्वाध्याय / उपक्रम") },
-          modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          OutlinedTextField(
-            value = periodsText,
-            onValueChange = { input ->
-              if (input.all { it.isDigit() } && input.length <= 2) {
-                periodsText = input
-              }
-            },
-            label = { Text("तासिका संख्या") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            singleLine = true,
-            modifier = Modifier.weight(1f),
-          )
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-              .weight(1.2f)
-              .padding(top = 6.dp),
-          ) {
-            Checkbox(
-              checked = completed,
-              onCheckedChange = { completed = it },
-            )
-            Text("अध्यापन पूर्ण झाले", style = MaterialTheme.typography.bodySmall)
-          }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
+        OutlinedTextField(value = content, onValueChange = { if (it.length <= 1000) content = it }, label = { Text("२. आशय") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = learningOutcomes, onValueChange = { if (it.length <= 1000) learningOutcomes = it }, label = { Text("३. अध्ययन निष्पत्ती") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = microOutcomes, onValueChange = { if (it.length <= 1000) microOutcomes = it }, label = { Text("४. सूक्ष्म निष्पत्ती") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = teacherGuided, onValueChange = { if (it.length <= 1200) teacherGuided = it }, label = { Text("५. शिक्षक मार्गदर्शित कृती") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = groupWork, onValueChange = { if (it.length <= 1200) groupWork = it }, label = { Text("६. गटकार्य कृती") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = individualPractice, onValueChange = { if (it.length <= 1200) individualPractice = it }, label = { Text("७. वैयक्तिक सराव") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = materialsPrep, onValueChange = { if (it.length <= 1000) materialsPrep = it }, label = { Text("८. साहित्य व तयारी") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = assessment, onValueChange = { if (it.length <= 1000) assessment = it }, label = { Text("९. मूल्यमापन") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = parentActivities, onValueChange = { if (it.length <= 1000) parentActivities = it }, label = { Text("१०. पालक उपक्रम") }, minLines = 2, modifier = Modifier.fillMaxWidth())
       }
     },
     confirmButton = {
       Button(
         onClick = {
-          if (unitName.isBlank()) {
+          if (lessonUnit.isBlank()) {
             unitError = "कृपया घटक किंवा पाठाचे नाव लिहा."
             return@Button
           }
-          val periods = (periodsText.toIntOrNull() ?: 4).coerceIn(0, 100)
           onConfirm(
-            weekLabel,
-            unitName,
-            subUnit,
-            learningOutcomes,
-            teachingMethod,
-            teachingAids,
-            evaluationMethod,
-            homeworkActivity,
-            periods,
-            completed,
+            PlanDraftEntryInput(
+              subjectName = subjectName.trim(),
+              lessonUnit = lessonUnit.trim(),
+              content = content.trim(),
+              learningOutcomes = learningOutcomes.trim(),
+              microOutcomes = microOutcomes.trim(),
+              teacherGuidedSession = teacherGuided.trim(),
+              groupWorkSession = groupWork.trim(),
+              individualPractice = individualPractice.trim(),
+              materialsAndPrep = materialsPrep.trim(),
+              assessment = assessment.trim(),
+              parentActivities = parentActivities.trim(),
+              periodsCount = existingEntry?.periodsCount?.toInt() ?: 4,
+              completed = existingEntry?.completed ?: false,
+            )
           )
         },
         enabled = !isBusy,
         modifier = Modifier.testTag("confirm_save_entry_button"),
-      ) {
-        Text(if (existingEntry == null) "जोडा" else "जतन करा")
-      }
+      ) { Text(if (existingEntry == null) "जोडा" else "जतन करा") }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss, enabled = !isBusy) {
-        Text("रद्द करा")
+      TextButton(onClick = onDismiss, enabled = !isBusy) { Text("रद्द करा") }
+    },
+  )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EditPlanHeaderDialog(
+  plan: MonthlyPlan,
+  isBusy: Boolean,
+  onDismiss: () -> Unit,
+  onConfirm: (
+    title: String,
+    monthIndex: Int,
+    monthName: String,
+    academicYear: String,
+    standard: String,
+    subjectsList: List<String>,
+    combinedMode: Boolean,
+    schoolName: String,
+    kendra: String,
+    taluka: String,
+    district: String,
+    workingDays: Int,
+    notes: String,
+  ) -> Unit,
+) {
+  var selectedMonth by remember {
+    mutableStateOf(
+      MarathiCurriculumDefaults.academicMonths.firstOrNull { it.name == plan.monthName }
+        ?: MarathiCurriculumDefaults.academicMonths.first()
+    )
+  }
+  var academicYear by remember { mutableStateOf(plan.academicYear) }
+  var schoolName by remember { mutableStateOf(plan.schoolName) }
+  var kendra by remember { mutableStateOf(plan.kendra) }
+  var taluka by remember { mutableStateOf(plan.taluka) }
+  var district by remember { mutableStateOf(plan.district) }
+  var workingDaysText by remember { mutableStateOf(plan.workingDays.toString()) }
+  var notes by remember { mutableStateOf(plan.notes) }
+
+  AlertDialog(
+    onDismissRequest = { if (!isBusy) onDismiss() },
+    title = { Text("पत्रक तपशील संपादित करा") },
+    text = {
+      Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text("महिना", style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          MarathiCurriculumDefaults.academicMonths.forEach { m ->
+            FilterChip(selected = selectedMonth.index == m.index, onClick = { selectedMonth = m }, label = { Text(m.name, style = MaterialTheme.typography.labelSmall) })
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(value = academicYear, onValueChange = { if (it.length <= 30) academicYear = it }, label = { Text("वर्ष") }, modifier = Modifier.weight(1f))
+          OutlinedTextField(
+            value = workingDaysText,
+            onValueChange = { s -> if (s.all { it.isDigit() } && s.length <= 2) workingDaysText = s },
+            label = { Text("कामाचे दिवस") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.weight(1f),
+          )
+        }
+        OutlinedTextField(value = schoolName, onValueChange = { if (it.length <= 150) schoolName = it }, label = { Text("शाळेचे नाव") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = kendra, onValueChange = { if (it.length <= 100) kendra = it }, label = { Text("केंद्र") }, modifier = Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(value = taluka, onValueChange = { if (it.length <= 100) taluka = it }, label = { Text("तालुका") }, modifier = Modifier.weight(1f))
+          OutlinedTextField(value = district, onValueChange = { if (it.length <= 100) district = it }, label = { Text("जिल्हा") }, modifier = Modifier.weight(1f))
+        }
+        OutlinedTextField(value = notes, onValueChange = { if (it.length <= 2000) notes = it }, label = { Text("विशेष टीप") }, minLines = 2, modifier = Modifier.fillMaxWidth())
       }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          val days = (workingDaysText.toIntOrNull() ?: 22).coerceIn(0, 31)
+          val subjects = plan.effectiveSubjects.ifEmpty { listOf("मराठी") }
+          val newTitle = "${selectedMonth.name} $academicYear - ${plan.standard} (${subjects.joinToString(", ")})"
+          onConfirm(newTitle, selectedMonth.index, selectedMonth.name, academicYear, plan.standard, subjects, plan.combinedMode, schoolName, kendra, taluka, district, days, notes)
+        },
+        enabled = !isBusy,
+      ) { Text("जतन करा") }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss, enabled = !isBusy) { Text("रद्द करा") }
     },
   )
 }

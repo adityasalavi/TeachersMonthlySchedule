@@ -45,24 +45,27 @@ class ExampleRobolectricTest {
     val entry = PlanEntry(
       id = "e1",
       planId = "plan1",
-      weekLabel = "आठवडा १",
-      unitName = "माय मराठी",
-      subUnit = "कविता गायन",
+      subjectName = "मराठी",
+      lessonUnit = "माय मराठी",
+      content = "कविता गायन",
       learningOutcomes = "तालासुरात कविता म्हणतात.",
-      teachingMethod = "गायन व चर्चा",
-      teachingAids = "पाठ्यपुस्तक",
-      evaluationMethod = "तोंडी प्रश्न",
-      homeworkActivity = "पाठांतर",
-      periodsCount = 4L,
-      completed = true,
+      microOutcomes = "लय व ताल ओळखतात.",
+      teacherGuidedSession = "गायन व चर्चा",
+      groupWorkSession = "गटात वाचन",
+      individualPractice = "पाठांतर",
+      materialsAndPrep = "पाठ्यपुस्तक",
+      assessment = "तोंडी प्रश्न",
+      parentActivities = "घरी कविता वाचून दाखवणे",
     )
 
     val csv = PatrakExporter.buildCsvContent(plan, listOf(entry), profile)
     assertTrue(csv.contains("माय मराठी"))
+    assertTrue(csv.contains("तालासुरात कविता म्हणतात."))
     val parsed = PatrakExporter.parseEntriesFromCsv(csv, "plan1")
     assertEquals(1, parsed.size)
-    assertEquals("माय मराठी", parsed.first().unitName)
-    assertTrue(parsed.first().completed)
+    assertEquals("माय मराठी", parsed.first().lessonUnit)
+    assertEquals("कविता गायन", parsed.first().content)
+    assertEquals("घरी कविता वाचून दाखवणे", parsed.first().parentActivities)
   }
 
   @Test

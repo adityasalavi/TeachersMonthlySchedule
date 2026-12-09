@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +27,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,11 +37,14 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,6 +75,7 @@ fun PlanDetailScreen(
   profile: UserProfile?,
   entriesState: UiState<List<PlanEntry>>,
   isBusy: Boolean,
+  snackbarHostState: SnackbarHostState,
   onBack: () -> Unit,
   onUpdatePlan: (
     title: String,
@@ -98,6 +106,7 @@ fun PlanDetailScreen(
   ) -> Unit,
   onToggleEntryCompleted: (entryId: String, completed: Boolean, existingEntries: List<PlanEntry>) -> Unit,
   onDeleteEntry: (entryId: String, existingEntries: List<PlanEntry>) -> Unit,
+  onImportFile: (uri: Uri, existingEntries: List<PlanEntry>) -> Unit,
   onExportPatrak: (entries: List<PlanEntry>, format: ExportFileFormat) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -109,8 +118,30 @@ fun PlanDetailScreen(
   var editingEntry by remember { mutableStateOf<PlanEntry?>(null) }
   var showAddEntryDialog by remember { mutableStateOf(false) }
 
+  val filePickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri != null) {
+      onImportFile(uri, entries)
+    }
+  }
+
+  val launchImportFile = {
+    filePickerLauncher.launch(
+      arrayOf(
+        "text/csv",
+        "text/comma-separated-values",
+        "text/tab-separated-values",
+        "text/plain",
+        "application/json",
+        "*/*",
+      )
+    )
+  }
+
   Scaffold(
     modifier = modifier.fillMaxSize(),
+    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     topBar = {
       TopAppBar(
         title = {
@@ -259,6 +290,19 @@ fun PlanDetailScreen(
                   Text("CSV फाइल", style = MaterialTheme.typography.labelLarge)
                 }
               }
+
+              FilledTonalButton(
+                onClick = launchImportFile,
+                enabled = !isBusy,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("upload_file_into_plan_button"),
+              ) {
+                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("फाइल अपलोड करा (CSV / TXT / JSON)", style = MaterialTheme.typography.labelLarge)
+              }
             }
           }
         }
@@ -317,10 +361,21 @@ fun PlanDetailScreen(
                       fontWeight = FontWeight.Bold,
                     )
                     Text(
-                      text = "खालील 'घटक जोडा' बटणावर टॅप करून आठवडावार पाठ नियोजन भरा.",
+                      text = "खालील 'घटक जोडा' बटणावर टॅप करा किंवा वरून CSV / TXT / JSON फाइल अपलोड करा.",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    OutlinedButton(
+                      onClick = launchImportFile,
+                      enabled = !isBusy,
+                      modifier = Modifier
+                        .height(48.dp)
+                        .testTag("empty_plan_upload_file_button"),
+                    ) {
+                      Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                      Spacer(modifier = Modifier.width(6.dp))
+                      Text("फाइल अपलोड करा")
+                    }
                   }
                 }
               }

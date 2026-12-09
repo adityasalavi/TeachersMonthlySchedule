@@ -488,6 +488,66 @@ class PatrakRepository(
     }
   }
 
+  suspend fun importPlanEntries(
+    userId: String,
+    planId: String,
+    drafts: List<com.example.export.ImportedRowDraft>,
+    existingEntries: List<PlanEntry>,
+  ): Result<Int> {
+    val basePath = "users/$userId/monthly_plans/$planId/entries"
+    return try {
+      val uid = requireUserId()
+      check(uid == userId) { "लॉगिन खाते बदलले आहे." }
+      require(planId.isNotBlank()) { "पत्रक आयडी अवैध आहे." }
+      val maxNew = (200 - existingEntries.size).coerceAtLeast(0)
+      val toImport = drafts.take(maxNew)
+      if (toImport.isEmpty()) return Result.success(0)
+
+      val colRef = entriesCollection(uid, planId)
+      var nextOrder = (existingEntries.maxOfOrNull { it.orderIndex } ?: -1L) + 1L
+      val createdEntries = mutableListOf<PlanEntry>()
+
+      toImport.chunked(400).forEach { chunk ->
+        val batch = db.batch()
+        for (draft in chunk) {
+          val docRef = colRef.document()
+          val orderVal = nextOrder.coerceIn(0L, 500L)
+          nextOrder++
+          batch.set(
+            docRef,
+            mapOf(
+              "userId" to uid,
+              "planId" to planId,
+              "weekLabel" to draft.weekLabel.trim().ifEmpty { "आठवडा १" }.take(40),
+              "unitName" to draft.unitName.trim().ifEmpty { "घटक" }.take(200),
+              "subUnit" to draft.subUnit.trim().take(300),
+              "learningOutcomes" to draft.learningOutcomes.trim().take(600),
+              "teachingMethod" to draft.teachingMethod.trim().take(300),
+              "teachingAids" to draft.teachingAids.trim().take(300),
+              "evaluationMethod" to draft.evaluationMethod.trim().take(300),
+              "homeworkActivity" to draft.homeworkActivity.trim().take(400),
+              "periodsCount" to draft.periodsCount.coerceIn(0, 100).toLong(),
+              "completed" to draft.completed,
+              "orderIndex" to orderVal,
+              "createdAt" to FieldValue.serverTimestamp(),
+              "updatedAt" to FieldValue.serverTimestamp(),
+            )
+          )
+          createdEntries.add(PlanEntry(id = docRef.id, completed = draft.completed))
+        }
+        batch.commit().await()
+      }
+
+      syncPlanCounters(uid, planId, existingEntries + createdEntries)
+      Result.success(createdEntries.size)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, basePath)
+      Result.failure(e)
+    }
+  }
+
   private suspend fun syncPlanCounters(
     uid: String,
     planId: String,

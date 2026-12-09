@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,8 +72,18 @@ fun DashboardScreen(
   profileState: UiState<UserProfile?>,
   plansState: UiState<List<MonthlyPlan>>,
   filesState: UiState<List<GeneratedFileRecord>>,
+  isBusy: Boolean,
   onOpenPlan: (MonthlyPlan) -> Unit,
   onCreatePlanClick: () -> Unit,
+  onCreatePlanFromFile: (
+    uri: Uri,
+    monthIndex: Int,
+    monthName: String,
+    academicYear: String,
+    standard: String,
+    subject: String,
+    workingDays: Int,
+  ) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val profile = (profileState as? UiState.Success)?.data
@@ -77,6 +92,28 @@ fun DashboardScreen(
 
   var searchQuery by remember { mutableStateOf("") }
   var selectedStandardFilter by remember { mutableStateOf("सर्व") }
+  var pendingUploadUri by remember { mutableStateOf<Uri?>(null) }
+
+  val filePickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri != null) {
+      pendingUploadUri = uri
+    }
+  }
+
+  val launchFileUpload = {
+    filePickerLauncher.launch(
+      arrayOf(
+        "text/csv",
+        "text/comma-separated-values",
+        "text/tab-separated-values",
+        "text/plain",
+        "application/json",
+        "*/*",
+      )
+    )
+  }
 
   val availableStandards = remember(plans) {
     listOf("सर्व") + plans.map { it.standard }.distinct()
@@ -185,6 +222,59 @@ fun DashboardScreen(
         }
       }
 
+      // Quick Upload File to Generate Monthly Report Card
+      item {
+        Card(
+          shape = MaterialTheme.shapes.medium,
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box(
+              modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.secondary),
+              contentAlignment = Alignment.Center,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.UploadFile,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondary,
+              )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Text(
+                text = "फाइल अपलोड करून अहवाल तयार करा",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+              Text(
+                text = "CSV, TSV, TXT किंवा JSON फाइल निवडा व त्वरित मासिक अहवाल बनवा.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+              )
+            }
+            OutlinedButton(
+              onClick = launchFileUpload,
+              enabled = !isBusy,
+              modifier = Modifier
+                .height(48.dp)
+                .testTag("upload_file_create_plan_button"),
+            ) {
+              Text("फाइल निवडा")
+            }
+          }
+        }
+      }
+
       // Search & Filter Controls
       item {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -261,7 +351,9 @@ fun DashboardScreen(
             item {
               EmptyPlansCard(
                 hasAnyPlans = plans.isNotEmpty(),
+                isBusy = isBusy,
                 onCreatePlanClick = onCreatePlanClick,
+                onUploadFileClick = launchFileUpload,
               )
             }
           } else {
@@ -275,6 +367,27 @@ fun DashboardScreen(
         }
       }
     }
+  }
+
+  pendingUploadUri?.let { uri ->
+    ImportFilePlanDialog(
+      fileUri = uri,
+      defaultAcademicYear = profile?.academicYear ?: "२०२६-२७",
+      isBusy = isBusy,
+      onDismiss = { pendingUploadUri = null },
+      onConfirm = { monthIndex, monthName, academicYear, standard, subject, workingDays ->
+        pendingUploadUri = null
+        onCreatePlanFromFile(
+          uri,
+          monthIndex,
+          monthName,
+          academicYear,
+          standard,
+          subject,
+          workingDays,
+        )
+      },
+    )
   }
 }
 
@@ -471,7 +584,9 @@ private fun MonthlyPlanCard(
 @Composable
 private fun EmptyPlansCard(
   hasAnyPlans: Boolean,
+  isBusy: Boolean,
   onCreatePlanClick: () -> Unit,
+  onUploadFileClick: () -> Unit,
 ) {
   Card(
     shape = MaterialTheme.shapes.large,
@@ -504,7 +619,7 @@ private fun EmptyPlansCard(
         text = if (hasAnyPlans) {
           "कृपया वेगळा विषय, इयत्ता किंवा महिना निवडून पहा."
         } else {
-          "इयत्ता, विषय व महिना निवडून आठवडावार पाठ नियोजन जोडा आणि त्वरित PDF / CSV तयार करा."
+          "माहिती स्वतः भरा किंवा CSV / TXT / JSON फाइल अपलोड करून त्वरित मासिक अहवाल (PDF / CSV) तयार करा."
         },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -512,13 +627,27 @@ private fun EmptyPlansCard(
       if (!hasAnyPlans) {
         Button(
           onClick = onCreatePlanClick,
+          enabled = !isBusy,
           modifier = Modifier
+            .fillMaxWidth()
             .height(48.dp)
             .testTag("empty_create_plan_button"),
         ) {
           Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(modifier = Modifier.width(6.dp))
           Text("नवीन नियोजन तयार करा")
+        }
+        OutlinedButton(
+          onClick = onUploadFileClick,
+          enabled = !isBusy,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("empty_upload_file_button"),
+        ) {
+          Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("फाइल अपलोड करून अहवाल तयार करा")
         }
       }
     }

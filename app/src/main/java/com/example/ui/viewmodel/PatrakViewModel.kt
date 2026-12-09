@@ -340,6 +340,92 @@ class PatrakViewModel(
     }
   }
 
+  fun importFileIntoExistingPlan(
+    context: Context,
+    uri: android.net.Uri,
+    planId: String,
+    existingEntries: List<PlanEntry>,
+  ) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val parsed = com.example.export.FileImportParser.readAndParseUri(context, uri)
+      parsed.fold(
+        onSuccess = { imported ->
+          val res = repository.importPlanEntries(currentUserId, planId, imported.rows, existingEntries)
+          _isBusy.value = false
+          res.fold(
+            onSuccess = { count ->
+              _actionMessage.value = "${imported.fileName} मधून $count नोंदी पत्रकात जोडल्या."
+            },
+            onFailure = { _actionMessage.value = toMarathiFirestoreError(it) },
+          )
+        },
+        onFailure = { err ->
+          _isBusy.value = false
+          _actionMessage.value = err.localizedMessage ?: "फाइल वाचताना त्रुटी आली."
+        },
+      )
+    }
+  }
+
+  fun createPlanFromUploadedFile(
+    context: Context,
+    uri: android.net.Uri,
+    monthIndex: Int,
+    monthName: String,
+    academicYear: String,
+    standard: String,
+    subject: String,
+    workingDays: Int,
+  ) {
+    viewModelScope.launch {
+      _isBusy.value = true
+      val parsed = com.example.export.FileImportParser.readAndParseUri(context, uri)
+      parsed.fold(
+        onSuccess = { imported ->
+          val cleanTitle = "${monthName} ${academicYear} - ${standard} (${subject})".take(150)
+          val createRes = repository.createMonthlyPlan(
+            userId = currentUserId,
+            title = cleanTitle,
+            monthIndex = monthIndex,
+            monthName = monthName,
+            academicYear = academicYear,
+            standard = standard,
+            subject = subject,
+            workingDays = workingDays,
+            notes = "अपलोड फाइल: ${imported.fileName}",
+          )
+          createRes.fold(
+            onSuccess = { newPlanId ->
+              val importRes = repository.importPlanEntries(
+                currentUserId,
+                newPlanId,
+                imported.rows,
+                emptyList(),
+              )
+              _isBusy.value = false
+              _selectedPlanId.value = newPlanId
+              importRes.fold(
+                onSuccess = { count ->
+                  _actionMessage.value = "${imported.fileName} मधून $count नोंदींसह मासिक अहवाल तयार झाला."
+                },
+                onFailure = { _actionMessage.value = toMarathiFirestoreError(it) },
+              )
+            },
+            onFailure = { err ->
+              _isBusy.value = false
+              _actionMessage.value = toMarathiFirestoreError(err)
+            },
+          )
+        },
+        onFailure = { err ->
+          _isBusy.value = false
+          _actionMessage.value = err.localizedMessage ?: "फाइल वाचताना त्रुटी आली."
+        },
+      )
+    }
+  }
+
   fun exportAndSyncPatrak(
     context: Context,
     plan: MonthlyPlan,

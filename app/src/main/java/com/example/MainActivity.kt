@@ -189,6 +189,7 @@ private fun AuthenticatedPatrakApp(
       profile = loadedProfile,
       entriesState = activeEntriesState,
       isBusy = isBusy,
+      snackbarHostState = snackbarHostState,
       onBack = { viewModel.closePlan() },
       onUpdatePlan = { title, monthIdx, monthName, year, std, subj, days, notes, onDone ->
         viewModel.updatePlanMetadata(
@@ -230,6 +231,9 @@ private fun AuthenticatedPatrakApp(
       },
       onDeleteEntry = { entryId, entries ->
         viewModel.deleteEntry(activePlan.id, entryId, entries)
+      },
+      onImportFile = { uri, entries ->
+        viewModel.importFileIntoExistingPlan(context, uri, activePlan.id, entries)
       },
       onExportPatrak = { entries, format ->
         viewModel.exportAndSyncPatrak(context, activePlan, entries, loadedProfile, format)
@@ -348,8 +352,21 @@ private fun AuthenticatedPatrakApp(
                 profileState = profileState,
                 plansState = plansState,
                 filesState = filesState,
+                isBusy = isBusy,
                 onOpenPlan = { plan -> viewModel.openPlan(plan.id) },
                 onCreatePlanClick = { showCreatePlanDialog = true },
+                onCreatePlanFromFile = { uri, monthIdx, monthName, year, std, subj, days ->
+                  viewModel.createPlanFromUploadedFile(
+                    context = context,
+                    uri = uri,
+                    monthIndex = monthIdx,
+                    monthName = monthName,
+                    academicYear = year,
+                    standard = std,
+                    subject = subj,
+                    workingDays = days,
+                  )
+                },
               )
 
               AppTab.FILES -> GeneratedFilesScreen(

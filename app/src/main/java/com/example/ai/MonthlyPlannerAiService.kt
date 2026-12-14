@@ -694,6 +694,14 @@ object MonthlyPlannerAiService {
 
   private fun isAppCheckOr403Error(e: Exception): Boolean {
     val msg = e.message.orEmpty().lowercase()
+    if ("api has not been used" in msg ||
+      "firebasevertexai" in msg && "disabled" in msg ||
+      "permission_denied" in msg && "firebasevertexai" in msg
+    ) return false
+    if ("too many attempts" in msg ||
+      "rate limit" in msg ||
+      "recaptcha" in msg && ("too many" in msg || "403" in msg)
+    ) return false
     return "app check" in msg || "appcheck" in msg || "attestation" in msg || "403" in msg
   }
 
@@ -754,6 +762,11 @@ object MonthlyPlannerAiService {
         "firebasevertexai" in msg && "disabled" in msg ||
         "permission_denied" in msg && "firebasevertexai" in msg ->
         "Firebase AI Logic API या प्रोजेक्टसाठी अद्याप सक्रिय केलेली नाही. कृपया AI Studio मध्ये Firebase AI Logic सेटअप पूर्ण करा.$detailLine$refineSuffix"
+
+      "too many attempts" in msg ||
+        "rate limit" in msg ||
+        "recaptcha" in msg && ("too many" in msg || "403" in msg) ->
+        "Firebase App Check ने अतिरीक्त पडताळणी विनंत्या थांबवल्या आहेत (Too many attempts). कृपया सुमारे ५-१० मिनिटे थांबा, फोनचे तारीख-वेळ Automatic करा आणि पुन्हा प्रयत्न करा.$detailLine$refineSuffix"
 
       "app check" in msg ||
         "appcheck" in msg ||

@@ -28,6 +28,11 @@ private var lastLaunchHadIntentDebugToken: Boolean = false
 @Volatile
 private var activeProviderIsDebug: Boolean = false
 
+@Volatile
+private var lastForceRefreshAtMillis: Long = 0L
+
+private const val FORCE_REFRESH_COOLDOWN_MILLIS = 30_000L
+
 private fun ensureFirebaseAppInitialized(context: Context): FirebaseApp {
   if (FirebaseApp.getApps(context).isEmpty()) {
     return FirebaseApp.initializeApp(context) ?: FirebaseApp.getInstance()
@@ -131,6 +136,15 @@ suspend fun forceRefreshAppCheckToken(context: Context? = null): Result<String> 
     if (context != null) {
       ensureFirebaseAppInitialized(context)
     }
+    val now = System.currentTimeMillis()
+    val elapsed = now - lastForceRefreshAtMillis
+    if (lastForceRefreshAtMillis != 0L && elapsed < FORCE_REFRESH_COOLDOWN_MILLIS) {
+      val waitSeconds = ((FORCE_REFRESH_COOLDOWN_MILLIS - elapsed + 999L) / 1000L)
+      return Result.failure(
+        IllegalStateException("App Check रिफ्रेश थंडावा सुरू आहे; $waitSeconds सेकंदांनंतर पुन्हा प्रयत्न करा.")
+      )
+    }
+    lastForceRefreshAtMillis = now
     suspendCancellableCoroutine { cont ->
       FirebaseAppCheck.getInstance()
         .getAppCheckToken(true)

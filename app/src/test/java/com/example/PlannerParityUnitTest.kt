@@ -328,5 +328,17 @@ class PlannerParityUnitTest {
     )
     assertTrue(wrappedMsg.contains("reCAPTCHA"))
     assertTrue(wrappedMsg.contains("Network unreachable during call"))
+
+    val tooManyErr = IllegalStateException(
+      "RecaptchaAction: RecaptchaException: Too many attempts. Please try again later."
+    )
+    val tooManyMsg = MonthlyPlannerAiService.toMarathiAiError(
+      tooManyErr,
+      isRefine = false,
+      isDebugBuild = false,
+      isDebugProviderActive = false,
+    )
+    assertTrue(tooManyMsg.contains("Too many attempts"))
+    assertTrue(tooManyMsg.contains("५-१० मिनिटे"))
   }
 }

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.firebase.copyDebugTokenToClipboard
+import com.example.data.firebase.forceRefreshAppCheckToken
 import com.example.data.firebase.getAppCheckDiagnosticSummary
 import com.example.data.firebase.isUsingDebugAppCheckProvider
 import com.example.data.firebase.readStoredDebugToken
@@ -462,6 +463,32 @@ fun ProfileScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          OutlinedButton(
+            onClick = {
+              scope.launch {
+                diagFeedback = "App Check टोकन तपासत आहे..."
+                forceRefreshAppCheckToken(context).fold(
+                  onSuccess = { token ->
+                    val tail = token.takeLast(8)
+                    diagSummary = getAppCheckDiagnosticSummary(context)
+                    diagFeedback = "App Check टोकन यशस्वीरीत्या मिळाला (...$tail). आता AI नियोजन वापरण्यास तयार आहे."
+                  },
+                  onFailure = { err ->
+                    diagSummary = getAppCheckDiagnosticSummary(context)
+                    diagFeedback = "App Check टोकन मिळवण्यात अडचण: ${err.localizedMessage ?: err.message ?: "अज्ञात त्रुटी"}"
+                  },
+                )
+              }
+            },
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .testTag("profile_test_appcheck_button"),
+          ) {
+            Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("App Check Token तपासा व रिफ्रेश करा")
+          }
           if (BuildConfig.DEBUG) {
             if (isUsingDebugAppCheckProvider()) {
               OutlinedButton(

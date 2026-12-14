@@ -315,5 +315,18 @@ class PlannerParityUnitTest {
 
     assertEquals("gemini-3.5-flash-lite", MonthlyPlannerAiService.PRIMARY_MODEL_NAME)
     assertEquals("gemini-4-hydrogen", MonthlyPlannerAiService.FALLBACK_MODEL_NAME)
+
+    val retryWrapped = MonthlyPlannerAiService.AppCheckRetryException(
+      original = appCheckErr,
+      refreshDetail = "RecaptchaException: Network unreachable during call",
+    )
+    val wrappedMsg = MonthlyPlannerAiService.toMarathiAiError(
+      retryWrapped,
+      isRefine = false,
+      isDebugBuild = true,
+      isDebugProviderActive = false,
+    )
+    assertTrue(wrappedMsg.contains("reCAPTCHA"))
+    assertTrue(wrappedMsg.contains("Network unreachable during call"))
   }
 }

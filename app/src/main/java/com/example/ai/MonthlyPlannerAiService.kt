@@ -9,6 +9,7 @@ import android.util.Log
 import com.example.BuildConfig
 import com.example.data.firebase.PlanDraftEntryInput
 import com.example.data.firebase.QualityReportInput
+import com.example.data.firebase.forceRefreshAppCheckToken
 import com.example.data.firebase.isUsingDebugAppCheckProvider
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
@@ -284,13 +285,15 @@ object MonthlyPlannerAiService {
       val promptContent = withContext(Dispatchers.IO) {
         buildMultimodalContent(context, request)
       }
-      val rawJson = runWithFallback(primaryModel, fallbackModel) { model ->
-        val sb = StringBuilder()
-        model.generateContentStream(promptContent).collect { chunk ->
-          val delta = chunk.text
-          if (!delta.isNullOrEmpty()) sb.append(delta)
+      val rawJson = runWithAppCheckRecovery(context) {
+        runWithFallback(primaryModel, fallbackModel) { model ->
+          val sb = StringBuilder()
+          model.generateContentStream(promptContent).collect { chunk ->
+            val delta = chunk.text
+            if (!delta.isNullOrEmpty()) sb.append(delta)
+          }
+          sb.toString()
         }
-        sb.toString()
       }
       if (rawJson.isBlank()) {
         return Result.failure(IllegalStateException("Gemini AI ने रिकामा प्रतिसाद दिला. कृपया पुन्हा प्रयत्न करा."))
@@ -314,13 +317,15 @@ object MonthlyPlannerAiService {
   suspend fun refineSingleUnit(request: UnitRefinementRequest): Result<PlanDraftEntryInput> {
     return try {
       val promptContent = buildRefineUnitContent(request)
-      val rawJson = runWithFallback(refinePrimaryModel, refineFallbackModel) { model ->
-        val sb = StringBuilder()
-        model.generateContentStream(promptContent).collect { chunk ->
-          val delta = chunk.text
-          if (!delta.isNullOrEmpty()) sb.append(delta)
+      val rawJson = runWithAppCheckRecovery(context = null) {
+        runWithFallback(refinePrimaryModel, refineFallbackModel) { model ->
+          val sb = StringBuilder()
+          model.generateContentStream(promptContent).collect { chunk ->
+            val delta = chunk.text
+            if (!delta.isNullOrEmpty()) sb.append(delta)
+          }
+          sb.toString()
         }
-        sb.toString()
       }
       if (rawJson.isBlank()) {
         return Result.failure(IllegalStateException("Gemini AI ने रिकामा प्रतिसाद दिला. मूळ घटक सुरक्षित आहे."))
@@ -682,6 +687,39 @@ object MonthlyPlannerAiService {
     return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
   }
 
+  internal class AppCheckRetryException(
+    val original: Exception,
+    val refreshDetail: String?,
+  ) : Exception(original.message, original)
+
+  private fun isAppCheckOr403Error(e: Exception): Boolean {
+    val msg = e.message.orEmpty().lowercase()
+    return "app check" in msg || "appcheck" in msg || "attestation" in msg || "403" in msg
+  }
+
+  private suspend fun <T> runWithAppCheckRecovery(
+    context: Context?,
+    block: suspend () -> T,
+  ): T {
+    try {
+      return block()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (!isAppCheckOr403Error(e)) throw e
+      Log.w(TAG, "App Check / 403 error encountered; attempting force-refresh of App Check token.", e)
+      val refreshRes = forceRefreshAppCheckToken(context)
+      if (refreshRes.isSuccess) {
+        return block()
+      }
+      val refreshDetail = refreshRes.exceptionOrNull()?.message
+        ?.trim()
+        ?.replace(Regex("\\s+"), " ")
+        ?.take(160)
+      throw AppCheckRetryException(original = e, refreshDetail = refreshDetail)
+    }
+  }
+
   private fun isTransientAiFailure(e: Exception): Boolean {
     if (e is RequestTimeoutException || e is QuotaExceededException) return true
     if (e is ServerException) {
@@ -699,10 +737,16 @@ object MonthlyPlannerAiService {
     isDebugBuild: Boolean = BuildConfig.DEBUG,
     isDebugProviderActive: Boolean = isUsingDebugAppCheckProvider(),
   ): String {
-    val rawDetail = e.message.orEmpty().trim().replace(Regex("\\s+"), " ").take(180)
+    val retryErr = e as? AppCheckRetryException
+    val root = retryErr?.original ?: e
+    val rawDetail = root.message.orEmpty().trim().replace(Regex("\\s+"), " ").take(180)
+    val refreshDetail = retryErr?.refreshDetail?.takeIf { it.isNotBlank() }
     val msg = rawDetail.lowercase()
     val refineSuffix = if (isRefine) " मूळ घटक सुरक्षित आहे." else ""
-    val detailLine = if (rawDetail.isNotBlank()) "\n(तांत्रिक तपशील: $rawDetail)" else ""
+    val detailLine = buildString {
+      if (rawDetail.isNotBlank()) append("\n(तांत्रिक तपशील: $rawDetail)")
+      if (!refreshDetail.isNullOrBlank()) append("\n(टोकन रिफ्रेश कारण: $refreshDetail)")
+    }
 
     return when {
       "not been used" in msg ||
@@ -718,14 +762,14 @@ object MonthlyPlannerAiService {
         if (isDebugBuild && isDebugProviderActive) {
           "Firebase App Check Debug Token पडताळणी अयशस्वी झाली (403). Profile मधील 'AI व Firebase App Check निदान' मधून स्वयंचलित reCAPTCHA मोडवर स्विच करा किंवा Debug Token तपासा.$detailLine$refineSuffix"
         } else {
-          "Firebase App Check (reCAPTCHA) पडताळणी अयशस्वी झाली (403). कृपया Google Play Services व इंटरनेट तपासा किंवा अ‍ॅप पुन्हा उघडून प्रयत्न करा.$detailLine$refineSuffix"
+          "Firebase App Check (reCAPTCHA) पडताळणी अयशस्वी झाली (403). फोनचे तारीख-वेळ (Automatic Date & Time), इंटरनेट (कॉल दरम्यान नेटवर्क खंडित तर नाही ना) व Google Play Services तपासून पुन्हा प्रयत्न करा.$detailLine$refineSuffix"
         }
       }
 
       "403" in msg ->
         "Firebase AI सर्व्हरने विनंती नाकारली (403).$detailLine$refineSuffix"
 
-      e is QuotaExceededException ||
+      root is QuotaExceededException ||
         "quota" in msg ||
         "429" in msg ||
         "rate limit" in msg ||

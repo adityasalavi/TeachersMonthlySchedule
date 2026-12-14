@@ -68,9 +68,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         modePrefs(context).edit()
           .putBoolean(KEY_EXPLICIT_DEBUG_TOKEN, true)
           .commit()
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-          DebugAppCheckProviderFactory.getInstance()
-        )
+        FirebaseAppCheck.getInstance().apply {
+          installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
+          setTokenAutoRefreshEnabled(true)
+        }
         activeProviderIsDebug = true
         Log.d(TAG, "DebugAppCheckProviderFactory installed from launch Intent.")
         return
@@ -79,9 +80,10 @@ fun configureAppCheck(context: Context, intent: Intent?) {
       val hasExplicitManualToken = modePrefs(context).getBoolean(KEY_EXPLICIT_DEBUG_TOKEN, false) &&
         !readStoredDebugToken(context).isNullOrBlank()
       if (hasExplicitManualToken) {
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-          DebugAppCheckProviderFactory.getInstance()
-        )
+        FirebaseAppCheck.getInstance().apply {
+          installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
+          setTokenAutoRefreshEnabled(true)
+        }
         activeProviderIsDebug = true
         Log.d(TAG, "DebugAppCheckProviderFactory installed using explicit saved debug token.")
         return
@@ -89,24 +91,27 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
       val siteKey = resolveRecaptchaSiteKey(context)
       if (siteKey.isNotBlank()) {
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-          RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-        )
+        FirebaseAppCheck.getInstance().apply {
+          installAppCheckProviderFactory(RecaptchaAppCheckProviderFactory.getInstance(siteKey))
+          setTokenAutoRefreshEnabled(true)
+        }
         activeProviderIsDebug = false
         Log.d(TAG, "RecaptchaAppCheckProviderFactory installed automatically for device use.")
       } else {
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-          DebugAppCheckProviderFactory.getInstance()
-        )
+        FirebaseAppCheck.getInstance().apply {
+          installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
+          setTokenAutoRefreshEnabled(true)
+        }
         activeProviderIsDebug = true
         Log.w(TAG, "recaptcha_site_key missing; falling back to DebugAppCheckProviderFactory.")
       }
     } else {
       val siteKey = resolveRecaptchaSiteKey(context)
       if (siteKey.isNotBlank()) {
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-          RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-        )
+        FirebaseAppCheck.getInstance().apply {
+          installAppCheckProviderFactory(RecaptchaAppCheckProviderFactory.getInstance(siteKey))
+          setTokenAutoRefreshEnabled(true)
+        }
         activeProviderIsDebug = false
         Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
       } else {
@@ -120,6 +125,40 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 }
 
 fun isUsingDebugAppCheckProvider(): Boolean = activeProviderIsDebug
+
+suspend fun forceRefreshAppCheckToken(context: Context? = null): Result<String> {
+  return try {
+    if (context != null) {
+      ensureFirebaseAppInitialized(context)
+    }
+    suspendCancellableCoroutine { cont ->
+      FirebaseAppCheck.getInstance()
+        .getAppCheckToken(true)
+        .addOnSuccessListener { result ->
+          if (cont.isActive) {
+            val token = result.token
+            if (token.isNotBlank()) {
+              cont.resume(Result.success(token))
+            } else {
+              cont.resume(Result.failure(IllegalStateException("App Check टोकन रिकामा प्राप्त झाला.")))
+            }
+          }
+        }
+        .addOnFailureListener { err ->
+          Log.w(TAG, "Force App Check token refresh failed: ${err.message}", err)
+          if (cont.isActive) cont.resume(Result.failure(err))
+        }
+        .addOnCanceledListener {
+          if (cont.isActive) {
+            cont.resume(Result.failure(IllegalStateException("App Check टोकन पडताळणी रद्द झाली.")))
+          }
+        }
+    }
+  } catch (e: Exception) {
+    Log.w(TAG, "forceRefreshAppCheckToken threw exception", e)
+    Result.failure(e)
+  }
+}
 
 fun readStoredDebugToken(context: Context): String? {
   return try {
